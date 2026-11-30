@@ -8,10 +8,14 @@ scoped_router  /businesses/{business_id} one business I'm a member of
 from fastapi import status
 from sqlalchemy import select
 
-from autoledge.api.deps import CurrentBusiness, CurrentUser, DbSession
+from autoledge.api.deps import CurrentBusiness, CurrentUser, DbSession, OwnerBusiness
 from autoledge.api.routers import business_router, user_router
 from autoledge.models import Business, BusinessMembership, MembershipRole
-from autoledge.schemas.business import BusinessCreate, BusinessResponse
+from autoledge.schemas.business import (
+    BusinessCreate,
+    BusinessResponse,
+    BusinessUpdate,
+)
 
 router = user_router(prefix="/businesses", tags=["businesses"])
 scoped_router = business_router(tags=["businesses"])
@@ -56,3 +60,14 @@ def create_business(
 @scoped_router.get("")
 def get_business(ctx: CurrentBusiness) -> BusinessResponse:
     return BusinessResponse(id=ctx.business.id, name=ctx.business.name, role=ctx.role)
+
+
+@scoped_router.patch("")
+def update_business(
+    body: BusinessUpdate, ctx: OwnerBusiness, db: DbSession
+) -> BusinessResponse:
+    """Rename the business. Owner only: members get 403, non-members 404."""
+    ctx.business.name = body.name
+    response = BusinessResponse(id=ctx.business.id, name=body.name, role=ctx.role)
+    db.commit()
+    return response
