@@ -1,13 +1,9 @@
 import { queryOptions } from "@tanstack/react-query";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, type Schemas } from "@/lib/api";
 import { businessKeys } from "@/queries/businesses";
 import type { ForecastPeriod } from "@/components/PeriodSelector";
 
-export type ForecastResponse = {
-  period: ForecastPeriod;
-  projected_cash_position: string;
-  currency: string;
-};
+export type ForecastResponse = Schemas["ForecastResponse"];
 
 export const forecastKeys = {
   all: (businessId: string) => [...businessKeys.detail(businessId), "forecast"] as const,
