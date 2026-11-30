@@ -1,5 +1,12 @@
-import DateSelector from '@/components/DateSelector'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useParams } from 'react-router'
+import PeriodSelector, { type ForecastPeriod } from '@/components/PeriodSelector'
 import DashboardIcon from '@/components/DashboardIcon'
+import { ApiError } from '@/lib/api'
+import { formatMoney } from '@/lib/format'
+import { forecastQuery } from '@/queries/forecast'
+import '@/components/forecast.css'
 
 const attentionItems = [
   { tone: 'danger', icon: 'alert' as const, text: '3 transactions couldn’t be reconciled' },
@@ -8,6 +15,19 @@ const attentionItems = [
 ]
 
 export default function Overview() {
+  const businessId = useParams().businessId!
+  const [period, setPeriod] = useState<ForecastPeriod>(30)
+  const forecast = useQuery(forecastQuery(businessId, period))
+
+  const forecastError =
+    forecast.error instanceof ApiError &&
+    forecast.error.detail !== null &&
+    typeof forecast.error.detail === 'object' &&
+    'message' in forecast.error.detail &&
+    typeof forecast.error.detail.message === 'string'
+      ? forecast.error.detail.message
+      : 'The forecast could not be loaded. Try again later.'
+
   return (
     <main className="page-content overview-page">
       <div className="page-heading overview-heading">
@@ -16,14 +36,31 @@ export default function Overview() {
           <h1>Good morning, Ahmed</h1>
           <p className="page-subtitle">Here’s what’s going on with your business...</p>
         </div>
-        <DateSelector label="Last 30 days" />
+        <PeriodSelector value={period} onChange={setPeriod} />
       </div>
 
       <section className="metric-grid" aria-label="Financial summary">
         <article className="metric-card"><p className="metric-label">Cash balance</p><p className="metric-value">$48,000</p><p className="metric-foot"><span className="positive">↗ 7.2%</span> vs last month</p></article>
         <article className="metric-card"><p className="metric-label">Accounts receivable</p><p className="metric-value">$12,000</p><p className="metric-foot"><span className="negative">8</span> Outstanding invoices</p></article>
         <article className="metric-card"><p className="metric-label">Accounts payable</p><p className="metric-value">$7,320</p><p className="metric-foot"><span className="negative">5</span> Accounts payable</p></article>
-        <article className="metric-card"><p className="metric-label">Projected 30 day cash</p><p className="metric-value">$51,800</p><p className="metric-foot"><span className="positive">↗ 52%</span> expected</p></article>
+        <article className="metric-card" aria-live="polite">
+          <p className="metric-label">Projected cash in {period} days</p>
+          {forecast.isFetching ? (
+            <p className="metric-value">Loading…</p>
+          ) : forecast.isError ? (
+            <>
+              <p className="metric-value">Unavailable</p>
+              <p className="metric-foot forecast-message">{forecastError}</p>
+            </>
+          ) : (
+            <>
+              <p className="metric-value">
+                {formatMoney(forecast.data.projected_cash_position, forecast.data.currency)}
+              </p>
+              <p className="metric-foot">Baseline projected cash position</p>
+            </>
+          )}
+        </article>
       </section>
 
       <section className="overview-panels">
@@ -61,7 +98,7 @@ export default function Overview() {
           </ul>
         </article>
       </section>
-      <p className="data-note">Dashboard figures are sample data for preview.</p>
+      <p className="data-note">Other dashboard figures are sample data for preview.</p>
     </main>
   )
 }

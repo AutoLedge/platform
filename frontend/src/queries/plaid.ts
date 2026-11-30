@@ -1,6 +1,7 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { apiFetch, type Schemas } from "@/lib/api";
 import { businessKeys } from "@/queries/businesses";
+import { forecastKeys } from "@/queries/forecast";
 import { transactionKeys } from "@/queries/transactions";
 
 export const plaidKeys = {
@@ -36,5 +37,6 @@ export async function invalidateBankData(client: QueryClient, businessId: string
     client.invalidateQueries({ queryKey: plaidKeys.items(businessId) }),
     client.invalidateQueries({ queryKey: plaidKeys.accounts(businessId) }),
     client.invalidateQueries({ queryKey: transactionKeys.all(businessId) }),
+    client.invalidateQueries({ queryKey: forecastKeys.all(businessId) }),
   ]);
 }
