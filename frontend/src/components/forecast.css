@@ -1,0 +1,13 @@
+.forecast-period-selector {
+  min-width: 104px;
+}
+
+.forecast-period-selector:focus-visible {
+  outline: 2px solid #8b5cf6;
+  outline-offset: 2px;
+}
+
+.forecast-message {
+  color: #a33b32;
+  line-height: 1.35;
+}
