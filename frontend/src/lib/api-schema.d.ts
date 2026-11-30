@@ -247,6 +247,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/businesses/{business_id}/forecast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Forecast
+         * @description Generate or update this business's one baseline for the selected days.
+         */
+        get: operations["get_forecast_businesses__business_id__forecast_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -310,6 +330,29 @@ export interface components {
         BusinessUpdate: {
             /** Name */
             name: string;
+        };
+        /** ForecastErrorDetail */
+        ForecastErrorDetail: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /** ForecastErrorResponse */
+        ForecastErrorResponse: {
+            detail: components["schemas"]["ForecastErrorDetail"];
+        };
+        /**
+         * ForecastResponse
+         * @description The business's current single-currency baseline cash projection.
+         */
+        ForecastResponse: {
+            /** Period */
+            period: number;
+            /** Projected Cash Position */
+            projected_cash_position: string;
+            /** Currency */
+            currency: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -905,6 +948,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_forecast_businesses__business_id__forecast_get: {
+        parameters: {
+            query: {
+                period: number;
+            };
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastResponse"];
+                };
+            };
+            /** @description The business data does not meet forecast requirements. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastErrorResponse"];
+                };
+            };
+            /** @description The requested forecast period is not supported. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastErrorResponse"];
+                };
+            };
+            /** @description The forecast could not be persisted. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastErrorResponse"];
                 };
             };
         };
