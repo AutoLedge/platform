@@ -8,7 +8,11 @@ import { logoutAction } from "@/routes/auth/logout";
 import { dashboardLoader, type RouteHandle } from "@/routes/shell/dashboard-loaders";
 import { businessLoader } from "@/routes/business-loader";
 import { homeLoader } from "@/routes/home/home-loader";
-import { finishSetupAction, requireDraftLoader } from "@/routes/onboarding/onboarding-loaders";
+import {
+  createBusinessAction,
+  requireOwnerLoader,
+  updateBusinessAction,
+} from "@/routes/onboarding/onboarding-loaders";
 import { transactionsLoader } from "@/routes/transactions/transactions-loaders";
 import { connectionsAction, connectionsLoader } from "@/routes/connections/connections-loaders";
 import { pageModules } from "@/routes/shell/page-modules";
@@ -54,10 +58,9 @@ export const router = createBrowserRouter([
           // `/` decides where the user goes: their business, a picker, or the choose page.
           { index: true, lazy: lazyComponent(pageModules.home), loader: homeLoader, handle: { title: "Businesses" } satisfies RouteHandle },
 
-          // Business onboarding. Reachable with or without a business (it's how a second one is made).
-          { path: "onboarding/business", lazy: lazyComponent(pageModules.onboardingBusiness), handle: { title: "New business" } satisfies RouteHandle },
-          { path: "onboarding/accounts", lazy: lazyComponent(pageModules.onboardingAccounts), loader: requireDraftLoader, handle: { title: "New business" } satisfies RouteHandle },
-          { path: "onboarding/review", lazy: lazyComponent(pageModules.onboardingReview), loader: requireDraftLoader, action: finishSetupAction, handle: { title: "New business" } satisfies RouteHandle },
+          // Onboarding step 1, create mode: creates the business. Reachable with or without a business
+          // (it's how a second one is made). Steps 2 and 3 live under the business, below.
+          { path: "onboarding/business", lazy: lazyComponent(pageModules.onboardingBusiness), action: createBusinessAction, handle: { title: "New business" } satisfies RouteHandle },
 
           // Every business page carries its business in the URL. No top-level aliases.
           {
@@ -70,6 +73,18 @@ export const router = createBrowserRouter([
               { path: "invoices", lazy: lazyComponent(pageModules.invoices), handle: { title: "Invoices" } satisfies RouteHandle },
               { path: "connections", lazy: lazyComponent(pageModules.connections), loader: connectionsLoader, action: connectionsAction, handle: { title: "Connections" } satisfies RouteHandle },
               { path: "settings", lazy: lazyComponent(pageModules.settings), handle: { title: "Settings" } satisfies RouteHandle },
+
+              // Onboarding for an existing business: owners only (others go to the dashboard).
+              // No component: the parent only renders its <Outlet />.
+              {
+                path: "onboarding",
+                loader: requireOwnerLoader,
+                children: [
+                  { path: "business", lazy: lazyComponent(pageModules.onboardingBusiness), action: updateBusinessAction, handle: { title: "New business" } satisfies RouteHandle },
+                  { path: "accounts", lazy: lazyComponent(pageModules.onboardingAccounts), handle: { title: "New business" } satisfies RouteHandle },
+                  { path: "review", lazy: lazyComponent(pageModules.onboardingReview), handle: { title: "New business" } satisfies RouteHandle },
+                ],
+              },
             ],
           },
         ],

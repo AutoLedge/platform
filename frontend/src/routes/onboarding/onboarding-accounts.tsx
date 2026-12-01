@@ -1,11 +1,12 @@
-import { Link } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { OnboardingAside, OnboardingPage } from '@/components/Onboarding'
 
-// Figma: AutoLedge / Onboarding · Connect accounts (62:130).
-// Bank connections arrive with Plaid (N14), so this step is an empty state for now.
+// Figma: AutoLedge / Onboarding · Connect accounts (62:130). `/b/:businessId/onboarding/accounts`.
 // The design's "Accounting software" block and "Import transactions from" select are omitted.
 
 export default function OnboardingAccounts() {
+  const businessId = useParams().businessId!
+
   return (
     <OnboardingPage
       step={2}
@@ -40,9 +41,9 @@ export default function OnboardingAccounts() {
         </div>
         <hr className="onboarding-divider" />
         <div className="onboarding-actions">
-          <Link className="onboarding-button is-secondary" to="/onboarding/business">← Back</Link>
-          <Link className="onboarding-button is-text" to="/">Save and exit</Link>
-          <Link className="onboarding-button is-primary onboarding-actions-end" to="/onboarding/review">Continue →</Link>
+          <Link className="onboarding-button is-secondary" to={`/b/${businessId}/onboarding/business`}>← Back</Link>
+          <Link className="onboarding-button is-text" to={`/b/${businessId}`}>Save and exit</Link>
+          <Link className="onboarding-button is-primary onboarding-actions-end" to={`/b/${businessId}/onboarding/review`}>Continue →</Link>
         </div>
       </section>
     </OnboardingPage>

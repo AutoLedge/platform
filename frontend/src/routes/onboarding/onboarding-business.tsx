@@ -1,29 +1,69 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router'
+import { Form, useActionData, useNavigate, useNavigation, useParams, useSubmit } from 'react-router'
+import { useSuspenseQuery } from '@tanstack/react-query'
 import { OnboardingAside, OnboardingPage } from '@/components/Onboarding'
-import { readDraft, writeDraft } from '@/lib/onboarding-draft'
+import { businessQuery } from '@/queries/businesses'
+import {
+  MAX_BUSINESS_NAME,
+  type createBusinessAction,
+  type updateBusinessAction,
+} from '@/routes/onboarding/onboarding-loaders'
 
-// Figma: AutoLedge / Business onboarding (62:16). Step 1 only saves a draft; no API call.
-
-const MAX_NAME = 200
+// Figma: AutoLedge / Business onboarding (62:16).
+// Two modes, decided by the route: `/onboarding/business` creates the business (POST);
+// `/b/:businessId/onboarding/business` renames an existing one (PATCH, only if changed).
 
 export default function OnboardingBusiness() {
-  const navigate = useNavigate()
-  const [name, setName] = useState(() => readDraft().name)
-  const [error, setError] = useState<string | null>(null)
+  const { businessId } = useParams()
+  return businessId ? <EditBusiness businessId={businessId} /> : <BusinessForm initialName="" />
+}
 
-  const onContinue = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
+function EditBusiness({ businessId }: { businessId: string }) {
+  const { data: business } = useSuspenseQuery(businessQuery(businessId))
+  return <BusinessForm key={businessId} businessId={businessId} initialName={business.name} />
+}
+
+function BusinessForm({ businessId, initialName }: { businessId?: string; initialName: string }) {
+  const navigate = useNavigate()
+  const submit = useSubmit()
+  const navigation = useNavigation()
+  const actionData = useActionData<typeof createBusinessAction | typeof updateBusinessAction>()
+  const [name, setName] = useState(initialName)
+  const [error, setError] = useState<string | null>(null)
+  // The action's error stays until the name is edited.
+  const [dismissed, setDismissed] = useState<typeof actionData>(undefined)
+
+  const isCreate = !businessId
+  const isSubmitting = navigation.state !== 'idle' && navigation.formMethod?.toLowerCase() === 'post'
+  const shownError = error ?? (actionData && actionData !== dismissed ? actionData.error : null)
+
+  const validate = (): string | null => {
     const trimmed = name.trim()
-    if (!trimmed) return setError('Enter a business name')
-    if (trimmed.length > MAX_NAME) return setError(`Use ${MAX_NAME} characters or fewer`)
-    writeDraft({ name: trimmed })
-    navigate('/onboarding/accounts')
+    if (!trimmed) {
+      setError('Enter a business name')
+      return null
+    }
+    if (trimmed.length > MAX_BUSINESS_NAME) {
+      setError(`Use ${MAX_BUSINESS_NAME} characters or fewer`)
+      return null
+    }
+    return trimmed
   }
 
+  // Continue: Form submits to this route's action unless validation fails.
+  const onContinue = (event: FormEvent<HTMLFormElement>) => {
+    if (!validate()) event.preventDefault()
+  }
+
+  // Save and exit: a plain button (so Enter in the field still means Continue). With no name
+  // there is nothing to save: leave without a request.
   const onSaveAndExit = () => {
-    writeDraft({ name: name.trim() })
-    navigate('/')
+    if (!name.trim()) {
+      navigate(isCreate ? '/' : `/b/${businessId}`)
+      return
+    }
+    const trimmed = validate()
+    if (trimmed) submit({ name: trimmed, intent: 'exit' }, { method: 'post', replace: isCreate })
   }
 
   return (
@@ -46,7 +86,8 @@ export default function OnboardingBusiness() {
         />
       }
     >
-      <form className="onboarding-card onboarding-form" onSubmit={onContinue} noValidate>
+      {/* replace (create mode): after the business exists, Back must not return to a form that creates another. */}
+      <Form method="post" replace={isCreate} className="onboarding-card onboarding-form" onSubmit={onContinue} noValidate>
         <h2>What’s your business called?</h2>
         <p className="onboarding-card-intro">Start with a name for your business workspace.</p>
         <hr className="onboarding-divider" />
@@ -59,21 +100,23 @@ export default function OnboardingBusiness() {
             placeholder="Enter your business name"
             autoComplete="organization"
             required
-            maxLength={MAX_NAME}
+            maxLength={MAX_BUSINESS_NAME}
             value={name}
-            onChange={(event) => { setName(event.target.value); setError(null) }}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? 'business-name-error business-name-hint' : 'business-name-hint'}
+            onChange={(event) => { setName(event.target.value); setError(null); setDismissed(actionData) }}
+            aria-invalid={shownError ? true : undefined}
+            aria-describedby={shownError ? 'business-name-error business-name-hint' : 'business-name-hint'}
           />
-          {error && <p className="onboarding-error" id="business-name-error" role="alert">{error}</p>}
+          {shownError && <p className="onboarding-error" id="business-name-error" role="alert">{shownError}</p>}
         </div>
         <p className="onboarding-hint" id="business-name-hint">You can change your business name later in Settings.</p>
         <hr className="onboarding-divider" />
         <div className="onboarding-actions">
-          <button className="onboarding-button is-text" type="button" onClick={onSaveAndExit}>Save and exit</button>
-          <button className="onboarding-button is-primary onboarding-actions-end" type="submit">Continue →</button>
+          <button className="onboarding-button is-text" type="button" onClick={onSaveAndExit} disabled={isSubmitting}>Save and exit</button>
+          <button className="onboarding-button is-primary onboarding-actions-end" type="submit" disabled={isSubmitting}>
+            {isSubmitting ? (isCreate ? 'Setting up…' : 'Saving…') : 'Continue →'}
+          </button>
         </div>
-      </form>
+      </Form>
     </OnboardingPage>
   )
 }
