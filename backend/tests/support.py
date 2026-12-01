@@ -6,8 +6,10 @@ from sqlalchemy.engine import make_url
 # The local Supabase stack that `supabase start` runs from backend/supabase.
 TEST_DB_HOST = "127.0.0.1"
 TEST_DB_PORT = 54322
+# +psycopg2: the project's driver. SQLAlchemy 2.1 maps plain postgresql:// to
+# psycopg 3, which is not installed.
 TEST_DATABASE_URL = (
-    f"postgresql://postgres:postgres@{TEST_DB_HOST}:{TEST_DB_PORT}/postgres"
+    f"postgresql+psycopg2://postgres:postgres@{TEST_DB_HOST}:{TEST_DB_PORT}/postgres"
 )
 TEST_SUPABASE_URL = "http://127.0.0.1:54321"
 
