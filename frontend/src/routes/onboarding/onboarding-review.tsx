@@ -1,5 +1,6 @@
 import { Link, useParams } from 'react-router'
 import { useSuspenseQuery } from '@tanstack/react-query'
+import ConnectedAccountsList from '@/components/ConnectedAccountsList'
 import { OnboardingAside, OnboardingPage } from '@/components/Onboarding'
 import { businessQuery } from '@/queries/businesses'
 
@@ -49,8 +50,13 @@ export default function OnboardingReview() {
 
         <div className="review-section-heading">
           <h3>Connected accounts</h3>
+          <Link className="review-link" to={`/b/${businessId}/connections`}>Manage</Link>
         </div>
-        <p className="onboarding-hint">None yet: connect your bank later in Connections.</p>
+        <ConnectedAccountsList
+          businessId={businessId}
+          variant="plain"
+          empty={<p className="onboarding-hint">None yet: connect your bank later in Connections.</p>}
+        />
 
         <hr className="onboarding-divider" />
         <div className="onboarding-actions">

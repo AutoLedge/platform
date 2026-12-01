@@ -1,3 +1,4 @@
+import type { ActionFunctionArgs } from "react-router";
 import { ApiError, apiErrorMessage, apiFetch, type Schemas } from "@/lib/api";
 import { queryClient } from "@/lib/query-client";
 import { invalidateBankData } from "@/queries/plaid";
@@ -47,6 +48,15 @@ export async function readPlaidIntent(request: Request): Promise<PlaidIntent> {
       return { intent: value.intent, item_id: value.item_id };
   }
   throw new Response("Bad request", { status: 400 });
+}
+
+/**
+ * The route action for every page that connects banks (Connections, onboarding step 2): the
+ * JSON intent posted by PlaidLinkButton or the page's fetchers, run for the route's business.
+ */
+export async function plaidRouteAction({ request, params }: ActionFunctionArgs) {
+  const payload = await readPlaidIntent(request);
+  return handlePlaidIntent(params.businessId!, payload);
 }
 
 export async function handlePlaidIntent(

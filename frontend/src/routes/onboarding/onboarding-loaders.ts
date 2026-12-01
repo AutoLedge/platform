@@ -2,6 +2,7 @@ import { redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "reac
 import { ApiError, apiErrorMessage, apiFetch, type Schemas } from "@/lib/api";
 import { queryClient } from "@/lib/query-client";
 import { businessKeys, businessQuery } from "@/queries/businesses";
+import { plaidItemsQuery } from "@/queries/plaid";
 
 // Onboarding: step 1 creates the business (`/onboarding/business`); from then on every step
 // lives under it (`/b/:businessId/onboarding/...`) and uses the route's business id.
@@ -34,6 +35,12 @@ export async function requireOwnerLoader({ params }: LoaderFunctionArgs) {
   const businessId = params.businessId!;
   const business = await queryClient.ensureQueryData(businessQuery(businessId));
   if (business.role !== "owner") throw redirect(`/b/${businessId}`);
+  return null;
+}
+
+// Steps 2 and 3 list the business's connected banks and their accounts.
+export async function onboardingBanksLoader({ params }: LoaderFunctionArgs) {
+  await queryClient.ensureQueryData(plaidItemsQuery(params.businessId!));
   return null;
 }
 

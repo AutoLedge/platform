@@ -10,11 +10,13 @@ import { businessLoader } from "@/routes/business-loader";
 import { homeLoader } from "@/routes/home/home-loader";
 import {
   createBusinessAction,
+  onboardingBanksLoader,
   requireOwnerLoader,
   updateBusinessAction,
 } from "@/routes/onboarding/onboarding-loaders";
 import { transactionsLoader } from "@/routes/transactions/transactions-loaders";
-import { connectionsAction, connectionsLoader } from "@/routes/connections/connections-loaders";
+import { connectionsLoader } from "@/routes/connections/connections-loaders";
+import { plaidRouteAction } from "@/routes/connections/plaid-actions";
 import { pageModules } from "@/routes/shell/page-modules";
 
 /**
@@ -71,7 +73,7 @@ export const router = createBrowserRouter([
               { path: "reconciliation", lazy: lazyComponent(pageModules.reconciliation), handle: { title: "Reconciliation" } satisfies RouteHandle },
               { path: "transactions", lazy: lazyComponent(pageModules.transactions), loader: transactionsLoader, handle: { title: "Transactions" } satisfies RouteHandle },
               { path: "invoices", lazy: lazyComponent(pageModules.invoices), handle: { title: "Invoices" } satisfies RouteHandle },
-              { path: "connections", lazy: lazyComponent(pageModules.connections), loader: connectionsLoader, action: connectionsAction, handle: { title: "Connections" } satisfies RouteHandle },
+              { path: "connections", lazy: lazyComponent(pageModules.connections), loader: connectionsLoader, action: plaidRouteAction, handle: { title: "Connections" } satisfies RouteHandle },
               { path: "settings", lazy: lazyComponent(pageModules.settings), handle: { title: "Settings" } satisfies RouteHandle },
 
               // Onboarding for an existing business: owners only (others go to the dashboard).
@@ -81,8 +83,8 @@ export const router = createBrowserRouter([
                 loader: requireOwnerLoader,
                 children: [
                   { path: "business", lazy: lazyComponent(pageModules.onboardingBusiness), action: updateBusinessAction, handle: { title: "New business" } satisfies RouteHandle },
-                  { path: "accounts", lazy: lazyComponent(pageModules.onboardingAccounts), handle: { title: "New business" } satisfies RouteHandle },
-                  { path: "review", lazy: lazyComponent(pageModules.onboardingReview), handle: { title: "New business" } satisfies RouteHandle },
+                  { path: "accounts", lazy: lazyComponent(pageModules.onboardingAccounts), loader: onboardingBanksLoader, action: plaidRouteAction, handle: { title: "New business" } satisfies RouteHandle },
+                  { path: "review", lazy: lazyComponent(pageModules.onboardingReview), loader: onboardingBanksLoader, handle: { title: "New business" } satisfies RouteHandle },
                 ],
               },
             ],

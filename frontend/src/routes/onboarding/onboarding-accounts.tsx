@@ -1,7 +1,11 @@
 import { Link, useParams } from 'react-router'
+import ConnectedAccountsList from '@/components/ConnectedAccountsList'
 import { OnboardingAside, OnboardingPage } from '@/components/Onboarding'
+import PlaidLinkButton from '@/components/PlaidLinkButton'
 
 // Figma: AutoLedge / Onboarding · Connect accounts (62:130). `/b/:businessId/onboarding/accounts`.
+// Connecting is optional: Continue is always enabled. The route's action is the shared
+// plaidRouteAction, so connecting here works exactly as on the Connections page.
 // The design's "Accounting software" block and "Import transactions from" select are omitted.
 
 export default function OnboardingAccounts() {
@@ -32,12 +36,23 @@ export default function OnboardingAccounts() {
         <p className="onboarding-card-intro">Keep your books and bank activity in sync.</p>
         <hr className="onboarding-divider" />
         <h3 className="onboarding-label">Bank accounts</h3>
-        <div className="onboarding-empty">
-          <p>No accounts connected yet. You can connect your bank later in Connections.</p>
-        </div>
+        <ConnectedAccountsList
+          businessId={businessId}
+          variant="card"
+          empty={
+            <div className="onboarding-empty">
+              <p>No accounts connected yet. You can connect your bank later in Connections.</p>
+            </div>
+          }
+        />
         <div className="onboarding-connect">
-          <button className="onboarding-button is-text" type="button" disabled aria-describedby="connect-soon">+ Connect an account</button>
-          <span className="onboarding-soon" id="connect-soon">Available soon</span>
+          <PlaidLinkButton
+            key={businessId}
+            businessId={businessId}
+            actionPath={`/b/${businessId}/onboarding/accounts`}
+            label="+ Connect an account"
+            className="onboarding-button is-link"
+          />
         </div>
         <hr className="onboarding-divider" />
         <div className="onboarding-actions">
