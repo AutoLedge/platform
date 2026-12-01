@@ -59,10 +59,33 @@
 .onboarding-button.is-wide { width: 100%; min-height: 48px; font-size: 16px; }
 .onboarding-button:focus-visible { outline: 2px solid #6a9be8; outline-offset: 2px; }
 
-/* Step 2: empty bank accounts */
+/* Step 2: bank accounts and the connect button */
 .onboarding-empty { margin-top: 8px; padding: 18px 15px; color: #666f7c; border: 1px dashed #d5dbe2; border-radius: 8px; font-size: 14px; line-height: 22px; }
 .onboarding-connect { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.onboarding-soon { padding: 2px 10px; color: #455365; background: #f1f3f5; border-radius: 8px; font-size: 12px; font-weight: 600; line-height: 22px; }
+.onboarding-connect .plaid-link { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.onboarding-connect .plaid-link-error { margin: 0; color: #9a4a12; font-size: 14px; font-weight: 600; line-height: 20px; }
+.onboarding-button.is-link { min-height: 32px; padding: 0; color: #0b2a4a; font-size: 14px; }
+.onboarding-button.is-link:hover:not(:disabled) { text-decoration: underline; }
+.onboarding-button.is-link:disabled { color: #627082; cursor: progress; }
+
+/* Connected banks and accounts (steps 2 and 3): `is-card` bordered rows (62:130), `is-plain` (62:242) */
+.connected-accounts { display: grid; gap: 16px; }
+.connected-accounts.is-card { margin-top: 8px; }
+.connected-accounts.is-plain { margin-top: 12px; }
+.connected-bank { display: grid; gap: 8px; }
+.connected-accounts.is-plain .connected-bank { gap: 4px; }
+.connected-bank-name { margin: 0; color: #455365; font-size: 13px; font-weight: 700; line-height: 24px; }
+.connected-bank-empty { color: #666f7c; font-size: 13px; line-height: 24px; }
+.connected-account-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.connected-account { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.connected-accounts.is-card .connected-account { min-height: 83px; box-sizing: border-box; padding: 11px 17px 11px 15px; border: 1px solid #d5dbe2; border-radius: 8px; }
+.connected-account-text { display: grid; gap: 4px; min-width: 0; }
+.connected-account-text strong { color: #0b2a4a; font-size: 16px; line-height: 24px; overflow-wrap: anywhere; }
+.connected-accounts.is-plain .connected-account-text { gap: 0; }
+.connected-accounts.is-plain .connected-account-text strong { font-size: 14px; }
+.connected-account-text span { color: #666f7c; font-size: 13px; line-height: 24px; }
+.connected-account-balance { flex: 0 0 auto; color: #0b2a4a; font-size: 15px; font-weight: 700; line-height: 24px; font-variant-numeric: tabular-nums; }
+.connected-accounts.is-plain .connected-account-balance { font-size: 14px; }
 
 /* Step 3: review */
 .review-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

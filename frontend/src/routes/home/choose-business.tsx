@@ -41,7 +41,6 @@ export default function ChooseBusiness() {
             ))}
           </ol>
           <p className="choose-meta">About 5 minutes · You’ll manage the business</p>
-          {/* Keeps any existing draft, so the user resumes where they left off. */}
           <Link className="onboarding-button is-primary is-wide" to="/onboarding/business">Create a business →</Link>
         </section>
 

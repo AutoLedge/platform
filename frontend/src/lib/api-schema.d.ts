@@ -107,7 +107,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Business
+         * @description Rename the business. Owner only: members get 403, non-members 404.
+         */
+        patch: operations["update_business_businesses__business_id__patch"];
         trace?: never;
     };
     "/businesses/{business_id}/plaid/link-token": {
@@ -297,6 +301,15 @@ export interface components {
             /** Name */
             name: string;
             role: components["schemas"]["MembershipRole"];
+        };
+        /**
+         * BusinessUpdate
+         * @description Body of PATCH /businesses/{business_id}: rename. Same name rules as
+         *     creation. Unknown fields (role, id, owner_id) are rejected with 422.
+         */
+        BusinessUpdate: {
+            /** Name */
+            name: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -611,6 +624,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_business_businesses__business_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessUpdate"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

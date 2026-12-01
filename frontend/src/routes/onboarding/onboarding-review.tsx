@@ -1,15 +1,15 @@
-import { Form, Link, useActionData, useLoaderData, useNavigation } from 'react-router'
+import { Link, useParams } from 'react-router'
+import { useSuspenseQuery } from '@tanstack/react-query'
+import ConnectedAccountsList from '@/components/ConnectedAccountsList'
 import { OnboardingAside, OnboardingPage } from '@/components/Onboarding'
-import type { finishSetupAction, requireDraftLoader } from '@/routes/onboarding/onboarding-loaders'
+import { businessQuery } from '@/queries/businesses'
 
-// Figma: AutoLedge / Onboarding · Review & finish (62:242).
-// Finish setup is the only onboarding step that calls the API (POST /businesses).
+// Figma: AutoLedge / Onboarding · Review & finish (62:242). `/b/:businessId/onboarding/review`.
+// The business already exists (created at step 1), so Finish setup simply opens it.
 
 export default function OnboardingReview() {
-  const { draft } = useLoaderData<typeof requireDraftLoader>()
-  const actionData = useActionData<typeof finishSetupAction>()
-  const navigation = useNavigation()
-  const isSubmitting = navigation.state !== 'idle' && navigation.formMethod?.toLowerCase() === 'post'
+  const businessId = useParams().businessId!
+  const { data: business } = useSuspenseQuery(businessQuery(businessId))
 
   return (
     <OnboardingPage
@@ -33,37 +33,38 @@ export default function OnboardingReview() {
         />
       }
     >
-      <Form method="post" className="onboarding-card onboarding-form">
+      <section className="onboarding-card onboarding-form">
         <h2>Everything in one place</h2>
         <p className="onboarding-card-intro">Review your details, then finish setting up AutoLedge.</p>
         <hr className="onboarding-divider" />
 
         <div className="review-section-heading">
           <h3>Business details</h3>
-          <Link className="review-link" to="/onboarding/business">Edit details</Link>
+          <Link className="review-link" to={`/b/${businessId}/onboarding/business?next=review`}>Edit details</Link>
         </div>
         <dl className="review-details">
           <dt>Business name</dt>
-          <dd>{draft.name}</dd>
+          <dd>{business.name}</dd>
         </dl>
-        <input type="hidden" name="name" value={draft.name} />
         <hr className="onboarding-divider" />
 
         <div className="review-section-heading">
           <h3>Connected accounts</h3>
+          <Link className="review-link" to={`/b/${businessId}/connections`}>Manage</Link>
         </div>
-        <p className="onboarding-hint">None yet: connect your bank later in Connections.</p>
+        <ConnectedAccountsList
+          businessId={businessId}
+          variant="plain"
+          empty={<p className="onboarding-hint">None yet: connect your bank later in Connections.</p>}
+        />
 
-        {actionData?.error && <p className="onboarding-error" role="alert">{actionData.error}</p>}
         <hr className="onboarding-divider" />
         <div className="onboarding-actions">
-          <Link className="onboarding-button is-secondary" to="/onboarding/accounts">← Back</Link>
-          <Link className="onboarding-button is-text" to="/">Save and exit</Link>
-          <button className="onboarding-button is-primary onboarding-actions-end" type="submit" disabled={isSubmitting}>
-            {isSubmitting ? 'Setting up…' : 'Finish setup →'}
-          </button>
+          <Link className="onboarding-button is-secondary" to={`/b/${businessId}/onboarding/accounts`}>← Back</Link>
+          <Link className="onboarding-button is-text" to={`/b/${businessId}`}>Save and exit</Link>
+          <Link className="onboarding-button is-primary onboarding-actions-end" to={`/b/${businessId}`}>Finish setup →</Link>
         </div>
-      </Form>
+      </section>
     </OnboardingPage>
   )
 }

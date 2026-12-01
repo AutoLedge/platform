@@ -20,6 +20,15 @@ class BusinessCreate(BaseModel):
     name: BusinessName
 
 
+class BusinessUpdate(BaseModel):
+    """Body of PATCH /businesses/{business_id}: rename. Same name rules as
+    creation. Unknown fields (role, id, owner_id) are rejected with 422."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: BusinessName
+
+
 class BusinessResponse(BaseModel):
     """A business the caller belongs to, and their role in it."""
 
