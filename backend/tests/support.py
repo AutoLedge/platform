@@ -1,0 +1,26 @@
+"""Shared helpers for the tests. Must not import autoledge: conftest.py imports
+this module before it sets the test environment."""
+
+from sqlalchemy.engine import make_url
+
+# The local Supabase stack that `supabase start` runs from backend/supabase.
+TEST_DB_HOST = "127.0.0.1"
+TEST_DB_PORT = 54322
+TEST_DATABASE_URL = (
+    f"postgresql://postgres:postgres@{TEST_DB_HOST}:{TEST_DB_PORT}/postgres"
+)
+TEST_SUPABASE_URL = "http://127.0.0.1:54321"
+
+
+def assert_local_test_database(url: str) -> None:
+    """Refuse to run against anything but the local test database.
+
+    Tests roll back, truncate and rebuild tables. Pointed at the shared dev
+    database that would be destructive, so this runs before any connection."""
+    parsed = make_url(url)
+    if parsed.host not in (TEST_DB_HOST, "localhost") or parsed.port != TEST_DB_PORT:
+        raise RuntimeError(
+            f"Refusing to run tests against {parsed.host}:{parsed.port}. "
+            "Tests only run against the local test database on "
+            f"{TEST_DB_HOST}:{TEST_DB_PORT}."
+        )
