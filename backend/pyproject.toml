@@ -28,7 +28,15 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "pytest>=9.2.0",
     "ruff>=0.17.4",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not migration_chain'"
+markers = [
+    "migration_chain: rebuilds the whole schema (downgrade base, upgrade head); run with -m migration_chain",
 ]
 
 [tool.ruff]
