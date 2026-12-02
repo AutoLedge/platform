@@ -11,6 +11,7 @@ Python API for the platform, managed with [uv](https://docs.astral.sh/uv/). The 
 - [API structure and auth](#api-structure-and-auth)
 - [Plaid (Sandbox)](#plaid-sandbox)
 - [Code quality](#code-quality)
+- [Testing](#testing)
 - [Database migrations](#database-migrations)
 
 ## Prerequisites
@@ -175,14 +176,103 @@ Bank connections go through [Plaid](https://plaid.com/docs/). All Plaid calls li
 
 ## Code quality
 
-[Ruff](https://docs.astral.sh/ruff/) lints and formats the code. Its settings are in `pyproject.toml`. Run both before every commit:
+[Ruff](https://docs.astral.sh/ruff/) lints and formats the code. Its settings are in `pyproject.toml`. Run these before every commit (the tests need the local test database running; see [Testing](#testing)):
 
 ```powershell
 uv run ruff check .
 uv run ruff format .
+uv run pytest -q
 ```
 
 `ruff check --fix .` fixes what it safely can (for example import order). Migrations in `alembic/versions/` are excluded on purpose.
+
+## Testing
+
+The tests run with [pytest](https://docs.pytest.org/) against a throwaway local Supabase stack in Docker: a real PostgreSQL with Supabase's `auth` schema, on `127.0.0.1:54322`. They never touch the shared dev database, never call Plaid and don't need any `.env` file.
+
+### One-time setup
+
+1. Install **Docker Desktop** and start it (the WSL 2 backend is fine). `docker info` must print server details without an error.
+2. Install the **Supabase CLI** with Scoop (or prefix every `supabase` command below with `npx`):
+
+   ```powershell
+   scoop bucket add supabase https://github.com/supabase/scoop-bucket.git
+   scoop install supabase
+   supabase --version
+   ```
+
+3. Make sure **ports 54321 to 54324** are free. This prints nothing when they are:
+
+   ```powershell
+   Get-NetTCPConnection -LocalPort 54321,54322,54323,54324 -ErrorAction SilentlyContinue
+   ```
+
+No Supabase account or login is needed: the local stack is offline and uses throwaway keys.
+
+### Running
+
+From `backend/`:
+
+```powershell
+supabase start      # the first time downloads images and takes a few minutes; then seconds
+uv run pytest -q
+supabase stop       # when you're done
+```
+
+The stack can stay running between test runs; the tests need it to be up. The sync logic tests need no database:
+
+```powershell
+uv run pytest -q tests/test_plaid_sync.py
+```
+
+### How it works
+
+- **The schema comes from Alembic.** At the start of every test session, `alembic upgrade head` builds the schema on the local database (from empty the first time), so a new migration is picked up automatically. `tests/test_migrations.py` also runs `alembic check` to prove the models match the migrations.
+- **Each database test is rolled back.** The `db_session` fixture runs the test inside a transaction that is always rolled back; a route's own `db.commit()` only releases a savepoint. Tests don't see each other's rows.
+- **`committed` is for locks and races.** Its sessions really commit, so two of them can contend for a row lock. Everything in the app tables and `auth.users` is wiped afterwards.
+- **The migration chain round trip** (`downgrade base`, then `upgrade head`) drops every table, so it is excluded from the normal run. Run it with:
+
+  ```powershell
+  uv run pytest -m migration_chain -q
+  ```
+
+### Safety
+
+- `tests/conftest.py` sets every setting itself before the app is imported, with dummy or local values. Real environment variables beat `.env` files, so `.env.development` is never read.
+- A guard refuses any database other than `127.0.0.1:54322` (or `localhost:54322`) before connecting, truncating or running Alembic.
+- `services.plaid.client()` is replaced for every test with one that fails, so no test can reach Plaid.
+- Tokens are signed with a throwaway key generated per test session; Supabase's key set is never fetched.
+
+### The schema comes only from Alembic
+
+`backend/supabase/` holds only the local stack's configuration (`config.jsonc`). Never add files to `supabase/migrations`, and never run `supabase db reset`, `supabase db push`, `supabase link` or `supabase login` for this project.
+
+### Writing tests
+
+Every story ships its own tests. Use the shared pieces in `tests/`:
+
+| Piece | Where | What it gives you |
+| --- | --- | --- |
+| `client` | `conftest.py` | The real app, on the rolled-back session, accepting test tokens |
+| `db_session` | `conftest.py` | A session rolled back after the test |
+| `headers_for(user, **claims)` | `conftest.py` | An `Authorization` header for a user; claims override `aud`, `iss`, `exp_in`, `alg` and so on |
+| `fake_jwks` | `conftest.py` | The test key set; set `.down = True` to simulate Supabase's key endpoint being unreachable |
+| `committed` | `conftest.py` | A factory of sessions that really commit, wiped afterwards |
+| `make_user`, `make_business`, `add_member` | `factories.py` | Rows through the given session (`make_user` goes through `auth.users` and the sign-up trigger) |
+
+Conventions:
+
+- Test money rules with `Decimal` values, never floats, and test them at the service layer as well as through the API.
+- A test of row locks or two requests racing uses `committed`, not `db_session`.
+- A database rule that must fail is run inside `db_session.begin_nested()` under `pytest.raises(IntegrityError)`, so the session stays usable, and the test checks the constraint's name in the error.
+
+### Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| *Test database not reachable on 127.0.0.1:54322* | Start Docker Desktop, then `supabase start` from `backend/` |
+| `supabase start` reports a port in use | Free the port, or stop the other Supabase stack using it (`supabase stop` in that project) |
+| *Refusing to run tests against …* | The test database URL in `tests/support.py` or `tests/conftest.py` was changed; the tests only run against the local test database |
 
 ## Database migrations
 
