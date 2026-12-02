@@ -34,6 +34,10 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not migration_chain'"
+markers = [
+    "migration_chain: rebuilds the whole schema (downgrade base, upgrade head); run with -m migration_chain",
+]
 
 [tool.ruff]
 line-length = 88
