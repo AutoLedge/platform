@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from autoledge.models.plaid import PlaidEnvironment
@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     # the same value as the frontend's VITE_SUPABASE_URL. N9 builds the JWKS URL
     # and the expected token issuer from it.
     SUPABASE_URL: str
+
+    # Supabase secret key (Supabase → Settings → API Keys → a new-style
+    # sb_secret_… key; a legacy service_role key also works). BACKEND ONLY:
+    # never a VITE_ variable, never sent anywhere but Supabase Storage
+    # (services/storage.py). It bypasses Row Level Security.
+    SUPABASE_SECRET_KEY: SecretStr
 
     # Browser origins allowed to call the API (N8). In env files, a
     # comma-separated list: http://localhost:5173,https://app.example.com
@@ -95,6 +101,14 @@ class Settings(BaseSettings):
                 "(http:// is allowed only for a local Supabase stack)."
             )
         return value
+
+    @field_validator("SUPABASE_SECRET_KEY")
+    @classmethod
+    def _check_secret_key(cls, value: SecretStr) -> SecretStr:
+        # The message never includes the value.
+        if not value.get_secret_value().strip():
+            raise ValueError("SUPABASE_SECRET_KEY must not be blank.")
+        return SecretStr(value.get_secret_value().strip())
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
@@ -146,4 +160,21 @@ class Settings(BaseSettings):
         return self
 
 
-settings = Settings()  # pyright: ignore[reportCallIssue]
+def _load_settings() -> Settings:
+    """Settings(), with errors that name the fields but never show their values.
+
+    Pydantic's own message repeats the input (for a missing field, the whole
+    dict of loaded settings, secrets included), so it is replaced here.
+    """
+    try:
+        return Settings()  # pyright: ignore[reportCallIssue]
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in error['loc']) or 'settings'}: "
+            f"{error['msg']}"
+            for error in exc.errors(include_url=False, include_input=False)
+        )
+        raise RuntimeError(f"Invalid settings: {problems}") from None
+
+
+settings = _load_settings()
