@@ -64,7 +64,7 @@ def no_plaid_network(monkeypatch):
 
 # Fixtures that give a test its own Storage: the real local stack, or an
 # in-memory fake. Any other test that reaches the network fails loudly.
-STORAGE_FIXTURES = ("local_storage",)
+STORAGE_FIXTURES = ("local_storage", "fake_storage")
 
 
 @pytest.fixture(autouse=True)
@@ -80,6 +80,22 @@ def no_storage_network(request, monkeypatch):
         )
 
     monkeypatch.setattr(storage_service, "_network_transport", refuse)
+
+
+@pytest.fixture
+def fake_storage():
+    """An in-memory Storage that the app's routes use instead of the real one
+    (see tests/fakes.py). Set `.failing = {"delete"}` to simulate an outage."""
+    from autoledge.main import app
+    from autoledge.services.storage import get_storage
+    from tests.fakes import FakeStorage
+
+    fake = FakeStorage()
+    app.dependency_overrides[get_storage] = lambda: fake
+    try:
+        yield fake
+    finally:
+        app.dependency_overrides.pop(get_storage, None)
 
 
 @pytest.fixture(scope="session")

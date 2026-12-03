@@ -7,8 +7,6 @@ Only live rows: every query filters removed_at IS NULL (soft-deleted rows stay
 in the table for reconciliation history, never in this list).
 """
 
-import base64
-import binascii
 import datetime as dt
 import uuid
 from typing import Annotated
@@ -17,34 +15,12 @@ from fastapi import HTTPException, Query, status
 from sqlalchemy import or_, select, tuple_
 
 from autoledge.api.deps import CurrentBusiness, DbSession
+from autoledge.api.pagination import decode_cursor, encode_cursor, like_pattern
 from autoledge.api.routers import business_router
 from autoledge.models import FinancialAccount, Transaction
 from autoledge.schemas.transaction import TransactionPage, TransactionResponse
 
 router = business_router(tags=["transactions"])
-
-
-def _encode_cursor(date: dt.date, txn_id: uuid.UUID) -> str:
-    """Opaque keyset cursor: the (date, id) of the last row returned."""
-    return base64.urlsafe_b64encode(f"{date.isoformat()}|{txn_id}".encode()).decode()
-
-
-def _decode_cursor(cursor: str) -> tuple[dt.date, uuid.UUID]:
-    try:
-        raw = base64.urlsafe_b64decode(cursor.encode()).decode()
-        date_text, id_text = raw.split("|")
-        return dt.date.fromisoformat(date_text), uuid.UUID(id_text)
-    except (binascii.Error, UnicodeError, ValueError) as exc:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, detail="Invalid cursor"
-        ) from exc
-
-
-def _like_pattern(text: str) -> str:
-    r"""A substring pattern in which the user's \, % and _ are literal
-    (escaped with \, which the query passes as ilike's escape character)."""
-    escaped = text.replace("\\", r"\\").replace("%", r"\%").replace("_", r"\_")
-    return f"%{escaped}%"
 
 
 @router.get("/transactions")
@@ -88,7 +64,7 @@ def list_transactions(
     if pending is not None:
         query = query.where(Transaction.pending.is_(pending))
     if q:
-        pattern = _like_pattern(q)
+        pattern = like_pattern(q)
         query = query.where(
             or_(
                 Transaction.description.ilike(pattern, escape="\\"),
@@ -96,7 +72,7 @@ def list_transactions(
             )
         )
     if cursor:
-        cursor_date, cursor_id = _decode_cursor(cursor)
+        cursor_date, cursor_id = decode_cursor(cursor)
         query = query.where(
             tuple_(Transaction.date, Transaction.id) < (cursor_date, cursor_id)
         )
@@ -126,5 +102,5 @@ def list_transactions(
     last = rows[-1][0] if more else None
     return TransactionPage(
         items=items,
-        next_cursor=_encode_cursor(last.date, last.id) if last else None,
+        next_cursor=encode_cursor(last.date, last.id) if last else None,
     )
