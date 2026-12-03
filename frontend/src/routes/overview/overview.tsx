@@ -45,13 +45,13 @@ export default function Overview() {
         <article className="metric-card"><p className="metric-label">Accounts payable</p><p className="metric-value">$7,320</p><p className="metric-foot"><span className="negative">5</span> Accounts payable</p></article>
         <article className="metric-card" aria-live="polite">
           <p className="metric-label">Projected cash in {period} days</p>
-          {forecast.isFetching ? (
-            <p className="metric-value">Loading…</p>
-          ) : forecast.isError ? (
+          {forecast.isError ? (
             <>
               <p className="metric-value">Unavailable</p>
               <p className="metric-foot forecast-message">{forecastError}</p>
             </>
+          ) : forecast.data === undefined ? (
+            <p className="metric-value">Loading…</p>
           ) : (
             <>
               <p className="metric-value">
