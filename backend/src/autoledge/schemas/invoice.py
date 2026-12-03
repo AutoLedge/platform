@@ -137,6 +137,14 @@ class InvoiceFileInfo(BaseModel):
     uploaded_at: dt.datetime
 
 
+class InvoiceFileDownload(BaseModel):
+    """A short-lived link to the file. The URL is a credential: never stored."""
+
+    url: str
+    filename: str
+    expires_in: int
+
+
 class InvoiceResponse(BaseModel):
     id: uuid.UUID
     counterparty_id: uuid.UUID

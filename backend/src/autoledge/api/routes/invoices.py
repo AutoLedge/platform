@@ -7,6 +7,9 @@ GET    /businesses/{business_id}/invoices         filtered list, newest first
 GET    /businesses/{business_id}/invoices/{id}    read
 PATCH  /businesses/{business_id}/invoices/{id}    partial update
 DELETE /businesses/{business_id}/invoices/{id}    delete (and its file)
+POST   /businesses/{business_id}/invoices/{id}/file   upload or replace the .xlsx
+GET    /businesses/{business_id}/invoices/{id}/file   a 60-second download link
+DELETE /businesses/{business_id}/invoices/{id}/file   delete the file
 
 Static paths such as /invoices/parse are registered before
 /invoices/{invoice_id}, so an id route can never shadow them.
@@ -14,10 +17,17 @@ Static paths such as /invoices/parse are registered before
 "Matched" means amount_matched > 0 here (matching itself arrives with N21):
 a matched invoice can't be deleted, its total can't go below the matched
 amount, and its direction and currency are locked.
+
+A file lives in Storage at {business_id}/{invoice_id}/{file_id}: ids only,
+never the person's file name. The object is uploaded before its row is
+written (and deleted again if the row fails); on delete the row goes first
+and the object after, so a failure leaves at most an unreferenced object.
 """
 
 import datetime as dt
+import hashlib
 import logging
+import re
 import uuid
 from typing import Annotated
 
@@ -39,6 +49,7 @@ from autoledge.models import (
 from autoledge.schemas.invoice import (
     InvoiceCreate,
     InvoiceDetail,
+    InvoiceFileDownload,
     InvoiceFileInfo,
     InvoicePage,
     InvoiceParseFields,
@@ -52,8 +63,9 @@ from autoledge.services.invoice_parser import (
     TEMPLATE_VERSION,
     InvoiceTemplateError,
     parse_invoice,
+    validate_xlsx,
 )
-from autoledge.services.storage import StorageServiceError
+from autoledge.services.storage import XLSX_CONTENT_TYPE, StorageServiceError
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +74,7 @@ router = business_router(tags=["invoices"])
 DUPLICATE_CONSTRAINT = "invoices_business_counterparty_direction_number_key"
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB, the invoice-files bucket's limit too
+DOWNLOAD_SECONDS = 60
 
 
 def read_upload(file: UploadFile) -> bytes:
@@ -377,4 +390,136 @@ def delete_invoice(
     db.commit()
     if file is not None:
         delete_object(storage, invoice_id, file.id, file.storage_path)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- the invoice's file ------------------------------------------------------
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def display_name(filename: str | None) -> str:
+    """The client's file name reduced to something safe to show and to offer
+    as the download name. Never used in a path or a log line."""
+    name = re.split(r"[\\/]", filename or "")[-1]
+    name = _CONTROL.sub("", name).strip()[:255]
+    return name or "invoice.xlsx"
+
+
+def _storage_unavailable() -> HTTPException:
+    return HTTPException(
+        status.HTTP_502_BAD_GATEWAY, detail="File storage is unavailable"
+    )
+
+
+def _file_of(
+    db: DbSession, business_id: uuid.UUID, invoice_id: uuid.UUID
+) -> InvoiceFile | None:
+    return db.scalars(
+        select(InvoiceFile).where(
+            InvoiceFile.business_id == business_id,
+            InvoiceFile.invoice_id == invoice_id,
+        )
+    ).one_or_none()
+
+
+def _no_file() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, detail="This invoice has no file")
+
+
+@router.post("/invoices/{invoice_id}/file", status_code=status.HTTP_201_CREATED)
+def upload_invoice_file(
+    invoice_id: uuid.UUID,
+    file: Annotated[UploadFile, File(description="Any .xlsx workbook, 5 MB at most")],
+    ctx: CurrentBusiness,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+) -> InvoiceFileInfo:
+    """Attach the workbook to the invoice, replacing any earlier file. The
+    type is checked by content; the name sent is kept for display only."""
+    data = read_upload(file)
+    try:
+        validate_xlsx(data)
+    except InvoiceTemplateError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from None
+
+    invoice = get_invoice_for_update(db, ctx.business.id, invoice_id)
+    file_id = uuid.uuid4()
+    path = f"{ctx.business.id}/{invoice.id}/{file_id}"
+    try:
+        storage.upload(path, data, XLSX_CONTENT_TYPE)
+    except StorageServiceError:
+        raise _storage_unavailable() from None
+
+    try:
+        old = _file_of(db, ctx.business.id, invoice.id)
+        old_object = (old.id, old.storage_path) if old else None
+        if old is not None:
+            db.delete(old)
+            db.flush()  # one file per invoice: the old row goes first
+        db.add(
+            InvoiceFile(
+                id=file_id,
+                business_id=ctx.business.id,
+                invoice_id=invoice.id,
+                storage_path=path,
+                original_filename=display_name(file.filename),
+                content_type=XLSX_CONTENT_TYPE,
+                size_bytes=len(data),
+                sha256=hashlib.sha256(data).hexdigest(),
+                uploaded_by=user.id,
+            )
+        )
+        db.commit()
+    except Exception:
+        delete_object(storage, invoice_id, file_id, path)
+        raise
+
+    if old_object is not None:
+        delete_object(storage, invoice_id, *old_object)
+    return file_info(db.get_one(InvoiceFile, file_id))
+
+
+@router.get("/invoices/{invoice_id}/file")
+def download_invoice_file(
+    invoice_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession, storage: Storage
+) -> InvoiceFileDownload:
+    """A link that serves the file for 60 seconds, made on each request."""
+    file = _file_of(db, ctx.business.id, invoice_id)
+    if file is None:
+        invoice = db.scalar(
+            select(Invoice.id).where(
+                Invoice.id == invoice_id, Invoice.business_id == ctx.business.id
+            )
+        )
+        raise _no_file() if invoice else _not_found()
+    try:
+        url = storage.signed_url(
+            file.storage_path,
+            expires_in=DOWNLOAD_SECONDS,
+            download_name=file.original_filename,
+        )
+    except StorageServiceError:
+        raise _storage_unavailable() from None
+    return InvoiceFileDownload(
+        url=url, filename=file.original_filename, expires_in=DOWNLOAD_SECONDS
+    )
+
+
+@router.delete("/invoices/{invoice_id}/file", status_code=status.HTTP_204_NO_CONTENT)
+def delete_invoice_file(
+    invoice_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession, storage: Storage
+) -> Response:
+    """Remove the file; the invoice stays."""
+    invoice = get_invoice_for_update(db, ctx.business.id, invoice_id)
+    file = _file_of(db, ctx.business.id, invoice.id)
+    if file is None:
+        raise _no_file()
+    file_id, path = file.id, file.storage_path  # the commit expires the row
+    db.delete(file)
+    db.commit()
+    delete_object(storage, invoice_id, file_id, path)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
