@@ -2,6 +2,13 @@
 # (Alembic autogenerate reads Base.metadata).
 from autoledge.models.account import FinancialAccount
 from autoledge.models.business import Business, BusinessMembership, MembershipRole
+from autoledge.models.invoice import (
+    Counterparty,
+    Invoice,
+    InvoiceDirection,
+    InvoiceFile,
+    ReconciliationStatus,
+)
 from autoledge.models.plaid import PlaidEnvironment, PlaidItem
 from autoledge.models.transaction import Transaction
 from autoledge.models.user import User
@@ -9,10 +16,15 @@ from autoledge.models.user import User
 __all__ = [
     "Business",
     "BusinessMembership",
+    "Counterparty",
     "FinancialAccount",
+    "Invoice",
+    "InvoiceDirection",
+    "InvoiceFile",
     "MembershipRole",
     "PlaidEnvironment",
     "PlaidItem",
+    "ReconciliationStatus",
     "Transaction",
     "User",
 ]
