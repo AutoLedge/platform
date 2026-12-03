@@ -10,6 +10,7 @@ Python API for the platform, managed with [uv](https://docs.astral.sh/uv/). The 
 - [Running](#running)
 - [API structure and auth](#api-structure-and-auth)
 - [Plaid (Sandbox)](#plaid-sandbox)
+- [Invoices and invoice files](#invoices-and-invoice-files)
 - [Code quality](#code-quality)
 - [Testing](#testing)
 - [Database migrations](#database-migrations)
@@ -52,6 +53,7 @@ Copy-Item .env.development.example .env.development
 | `DEBUG` | boolean | Enables debug behaviour (`true` / `false`); must be `false` in production |
 | `DATABASE_URL` | secret | Supabase session pooler connection string (Supabase → Connect → Session pooler); URL-encode special characters in the password |
 | `SUPABASE_URL` | string | Supabase project URL, same as the frontend's `VITE_SUPABASE_URL` |
+| `SUPABASE_SECRET_KEY` | secret | **Backend only.** A Supabase secret key (`sb_secret_…`), used only to reach Storage for invoice files. Never a `VITE_` variable. See [Invoices and invoice files](#invoices-and-invoice-files) |
 | `CORS_ORIGINS` | string | Comma-separated browser origins allowed to call the API. Defaults to the Vite dev server; required in production, with no localhost |
 | `PLAID_TOKEN_ENCRYPTION_KEY` | secret | Fernet key used to encrypt Plaid access tokens. Generate with the command in `.env.development.example`; use a different key per environment |
 | `PLAID_CLIENT_ID` | string | Plaid client id (Plaid Dashboard → Keys); the same in every environment |
@@ -130,9 +132,11 @@ It refuses to start if `DEBUG=true`, if `ENVIRONMENT` isn't `production`, or if 
 | 503 | Supabase's key endpoint is unreachable. A server problem, so the user is not signed out |
 | 404 | The caller isn't a member of the business in the path, or no such business exists |
 | 403 | A member who isn't the owner, on an owner-only route |
-| 400 | Plaid Link's public token is invalid or expired: open Link again |
-| 409 | A conflict: the bank is already connected to this business, or a connection belongs to another Plaid environment |
-| 502 | Plaid failed or is unreachable. The detail is generic; Plaid's error codes are only logged |
+| 400 | Plaid Link's public token is invalid or expired: open Link again. Also an invalid list `cursor` |
+| 409 | A conflict: the bank is already connected to this business, or a connection belongs to another Plaid environment; a duplicate invoice number, or an invoice change that its matched amount doesn't allow |
+| 413 | An uploaded file is larger than 5 MB |
+| 422 | The request is invalid: a body or query field, or an uploaded file that isn't an acceptable workbook (the detail says why) |
+| 502 | Plaid or Supabase Storage failed or is unreachable. The detail is generic (`"File storage is unavailable"` for Storage); the upstream error is only logged |
 
 Plaid responses never include access tokens, Plaid's own item or account ids, or sync cursors: `id` is always AutoLedge's id.
 
@@ -160,6 +164,16 @@ Routes return `src/autoledge/schemas/` models, never SQLAlchemy models. Request 
 | GET | `/businesses/{business_id}/accounts` | business | Every account of the business, including inactive ones from removed connections (`connected: false`). Connected accounts first, then by name |
 | GET | `/businesses/{business_id}/transactions` | business | The business's live transactions (removed ones excluded), newest first (`date`, then `id`). Query: `from` / `to` (inclusive dates; 422 if `from` is after `to`), `account_id`, `pending`, `q` (case-insensitive text in the description or merchant name; `%` and `_` are literal), `limit` (1–200, default 50), `cursor`. Returns `{"items": [...], "next_cursor": ...}`: pass `next_cursor` back as `cursor` for the next page; `null` means the last page (400 for an invalid cursor). `amount` keeps Plaid's sign: **positive = money out** of the account, negative = money in |
 | DELETE | `/businesses/{business_id}/plaid/items/{item_id}` | owner | **204**. Removes the connection at Plaid and here; its accounts and transactions stay, marked inactive. 403 for members, 404 unknown connection or another business's, 409 connection from another Plaid environment, 502 if Plaid fails (nothing changes) |
+| POST | `/businesses/{business_id}/invoices/parse` | business | Reads an Invoice Template v1 workbook (multipart field `file`) and returns `{"template_version", "fields", "warnings"}`. **Saves nothing.** `fields` holds `direction`, `invoice_number`, `issue_date`, `due_date`, `currency`, `total`, `counterparty_name`, `notes`, each possibly `null`; line items are read to check the total but not returned. 413 over 5 MB, 422 not an acceptable workbook or not the template. See [Invoices and invoice files](#invoices-and-invoice-files) |
+| GET | `/businesses/{business_id}/counterparties` | business | Counterparty autocomplete, by name. Query: `q` (1–100 characters; matched ignoring case, accents, punctuation and trailing legal forms such as *Ltd*), `limit` (1–50, default 20). Returns `[{"id", "name"}]` |
+| POST | `/businesses/{business_id}/invoices` | business | **201** and the invoice. Body: `counterparty_name`, `direction` (`payable` / `receivable`), `invoice_number`, `issue_date`, `due_date` (optional, not before `issue_date`), `currency` (three letters), `total` (above 0, at most 2 decimals), `notes` (optional). The counterparty is found by name the same way as the autocomplete, or created. 409 if the counterparty already has an invoice with this number and direction |
+| GET | `/businesses/{business_id}/invoices` | business | The business's invoices, newest first (`issue_date`, then `id`). Query: `status`, `direction`, `counterparty_id`, `q` (text in the invoice number or counterparty name; `%` and `_` are literal), `from` / `to` (inclusive issue dates; 422 if `from` is after `to`), `overdue` (due before today and not fully matched), `limit` (1–200, default 50), `cursor`. Returns `{"items": [...], "next_cursor": ...}` like transactions. Each item has `remaining` (total − matched), `overdue` and `has_file` |
+| GET | `/businesses/{business_id}/invoices/{invoice_id}` | business | The invoice, with its `file` (`id`, `filename`, `content_type`, `size_bytes`, `uploaded_at`) or `null`. 404 unknown invoice or another business's |
+| PATCH | `/businesses/{business_id}/invoices/{invoice_id}` | business | Changes only the fields sent (same rules as create); `due_date` and `notes` can be cleared with `null`. 422 empty body, 409 duplicate number, 409 `total` below the matched amount, 409 `direction` or `currency` changed once anything is matched |
+| DELETE | `/businesses/{business_id}/invoices/{invoice_id}` | business | **204**. Deletes the invoice and its file; the counterparty stays. 409 if anything is matched |
+| POST | `/businesses/{business_id}/invoices/{invoice_id}/file` | business | **201** and the file info. Multipart field `file`: any `.xlsx` workbook (not only the template), checked by content. Replaces an existing file. 413 over 5 MB, 422 not an acceptable workbook, 502 Storage unavailable |
+| GET | `/businesses/{business_id}/invoices/{invoice_id}/file` | business | `{"url", "filename", "expires_in": 60}`: a signed download link valid for 60 seconds, made on each request. 404 no file, 502 Storage unavailable |
+| DELETE | `/businesses/{business_id}/invoices/{invoice_id}/file` | business | **204**. Removes the file; the invoice stays. 404 no file |
 
 ## Plaid (Sandbox)
 
@@ -173,6 +187,53 @@ Bank connections go through [Plaid](https://plaid.com/docs/). All Plaid calls li
 - With the Sandbox user `user_transactions_dynamic`, Plaid's `/sandbox/transactions/refresh` creates new activity (new transactions, pending ones posting) to sync.
 - **Webhooks stay off day to day:** leave `PLAID_WEBHOOK_URL` unset. Testing webhooks through a tunnel is covered in N16.
 - Access tokens are stored only encrypted (`PLAID_TOKEN_ENCRYPTION_KEY`) and never returned or logged.
+
+## Invoices and invoice files
+
+Invoices are recorded by hand or read from **Invoice Template v1** (`AL-INV-1`). Any member of a business can do everything here. "Matched" means `amount_matched > 0` until matching arrives (N21): a matched invoice can't be deleted, its total can't go below the matched amount, and its direction and currency are locked.
+
+### Importing from the template
+
+1. The browser sends the workbook to `POST …/invoices/parse`, which saves nothing.
+2. A person reviews the returned fields and fixes what the warnings point at.
+3. The browser creates the invoice with `POST …/invoices`.
+4. It uploads the same file again to `POST …/invoices/{invoice_id}/file`.
+
+The parser (`src/autoledge/services/invoice_parser.py`) refuses with **422** what can't be read safely:
+
+| Detail | Why |
+| --- | --- |
+| *Not a valid .xlsx file* | Not a zip workbook (the type is checked by content, never by the name or the type the client sent) |
+| *Macro-enabled workbooks aren't accepted* | It contains macros |
+| *Workbooks with links to other files aren't accepted* | It has external links |
+| *This workbook is larger than the template allows* | Too many zip members, sheets, rows or columns, or a zip bomb |
+| *This isn't the AutoLedge invoice template (no 'Invoice' sheet)* / *Unknown template version …* | Parse only: not template v1 |
+
+Everything a person can fix is a **warning** instead: `{"code", "message", "field", "row"}`, where `field` names the field in `fields` and `row` the worksheet row for line warnings.
+
+| Code | Meaning |
+| --- | --- |
+| `required_missing` | A required field is empty |
+| `direction_invalid` | The direction isn't *Payable* or *Receivable* |
+| `date_invalid` | A date can't be read |
+| `due_before_issue` | The due date is before the issue date |
+| `currency_invalid` | Not a three-letter currency code |
+| `total_mismatch` | The total in the file differs from its lines by more than 0.01; the file's total is used |
+| `total_not_positive` | The total is 0 or less |
+| `line_incomplete` | A line has a description but no quantity, unit price or tax |
+| `tax2_missing_rate` | A second tax is named without a rate |
+| `lines_after_blank` | Lines continue after a blank description; they are ignored |
+
+### Invoice files
+
+- **Bucket:** the private Storage bucket `invoice-files`, created by an Alembic migration (5 MB limit, `.xlsx` only). There are no Storage policies: only the backend reaches it, with the secret key.
+- **One file per invoice**, at most **5 MB**. Uploading again replaces it.
+- **Path:** `{business_id}/{invoice_id}/{file_id}`, ids only, never the uploaded file name. The name is kept for display and as the download name, with folders and control characters removed.
+- **Downloads** are signed URLs valid for **60 seconds**, made after the membership check on each request. A signed URL is a credential: it is never stored or logged.
+- **Order of work:** an upload writes the object first and then the row (the object is deleted again if the row fails); a delete removes the row first and then the object.
+- **A leftover object** is one whose row is already gone because deleting it from Storage failed. The request still succeeds, and the warning `Leftover invoice file object: invoice …, file …` is logged with ids only. Such an object is never served (no row points to it) and can be removed from the bucket by hand.
+
+**The secret key.** Create it in the Supabase dashboard under **Project Settings → API Keys → Secret keys** (`sb_secret_…`; a legacy `service_role` key also works) and put it in `SUPABASE_SECRET_KEY` in `.env.development` or the production environment. It bypasses row-level security, so it stays on the backend: **never a `VITE_` variable**, never in the frontend, and only `src/autoledge/services/storage.py` sends it, only to Storage.
 
 ## Code quality
 
@@ -188,7 +249,7 @@ uv run pytest -q
 
 ## Testing
 
-The tests run with [pytest](https://docs.pytest.org/) against a throwaway local Supabase stack in Docker: a real PostgreSQL with Supabase's `auth` schema, on `127.0.0.1:54322`. They never touch the shared dev database, never call Plaid and don't need any `.env` file.
+The tests run with [pytest](https://docs.pytest.org/) against a throwaway local Supabase stack in Docker: a real PostgreSQL with Supabase's `auth` schema, on `127.0.0.1:54322`. They never touch the shared dev database or its Storage, never call Plaid and don't need any `.env` file.
 
 ### One-time setup
 
@@ -241,6 +302,7 @@ uv run pytest -q tests/test_plaid_sync.py
 - `tests/conftest.py` sets every setting itself before the app is imported, with dummy or local values. Real environment variables beat `.env` files, so `.env.development` is never read.
 - A guard refuses any database other than `127.0.0.1:54322` (or `localhost:54322`) before connecting, truncating or running Alembic.
 - `services.plaid.client()` is replaced for every test with one that fails, so no test can reach Plaid.
+- Storage calls fail the same way unless a test asks for `fake_storage` (in memory) or `local_storage` (the local stack's bucket, read with the key `supabase status` gives; every object it creates is deleted afterwards).
 - Tokens are signed with a throwaway key generated per test session; Supabase's key set is never fetched.
 
 ### The schema comes only from Alembic
@@ -259,11 +321,16 @@ Every story ships its own tests. Use the shared pieces in `tests/`:
 | `fake_jwks` | `conftest.py` | The test key set; set `.down = True` to simulate Supabase's key endpoint being unreachable |
 | `committed` | `conftest.py` | A factory of sessions that really commit, wiped afterwards |
 | `make_user`, `make_business`, `add_member` | `factories.py` | Rows through the given session (`make_user` goes through `auth.users` and the sign-up trigger) |
+| `make_counterparty`, `make_invoice`, `make_invoice_file` | `factories.py` | Invoice rows; `make_invoice(..., amount_matched=...)` sets a matched amount directly |
+| `fake_storage` | `conftest.py` | An in-memory Storage the routes use; its `objects` and `deleted` show what happened, and `.failing = {"upload", "delete", "sign"}` simulates an outage |
+| `local_storage` | `conftest.py` | The real `invoice-files` bucket on the local stack, cleaned up afterwards |
+| `template_bytes()`, `workbook_bytes(mutate)`, `rezip(...)` | `workbooks.py` | The template fixture `tests/fixtures/invoice_template_v1.xlsx` as bytes; a copy changed through openpyxl (named cells via `set_cell`, `set_line`, `clear_lines`); a copy with zip members added, replaced or dropped |
 
 Conventions:
 
 - Test money rules with `Decimal` values, never floats, and test them at the service layer as well as through the API.
 - A test of row locks or two requests racing uses `committed`, not `db_session`.
+- Workbook tests start from the template fixture and change it in code (`workbook_bytes`, `rezip`) rather than adding more `.xlsx` files. openpyxl drops cached formula values when it saves, so a changed copy exercises the parser's recomputation.
 - A database rule that must fail is run inside `db_session.begin_nested()` under `pytest.raises(IntegrityError)`, so the session stays usable, and the test checks the constraint's name in the error.
 
 ### Troubleshooting

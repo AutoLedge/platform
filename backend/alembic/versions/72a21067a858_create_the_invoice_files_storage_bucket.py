@@ -1,7 +1,7 @@
 """create the invoice-files storage bucket
 
 Revision ID: 72a21067a858
-Revises: 4f74c8c74fce
+Revises: 86ae1c42b19f
 Create Date: 2026-12-03 10:54:34.516364
 
 Hand-written: Alembic only compares the public schema, so the storage schema
@@ -20,7 +20,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = '72a21067a858'
-down_revision: Union[str, Sequence[str], None] = '4f74c8c74fce'
+down_revision: Union[str, Sequence[str], None] = '86ae1c42b19f'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
