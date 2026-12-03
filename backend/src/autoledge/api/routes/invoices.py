@@ -1,0 +1,525 @@
+"""Invoices of one business. Any member.
+
+POST   /businesses/{business_id}/invoices/parse   read an Invoice Template v1
+                                                  workbook; saves nothing
+POST   /businesses/{business_id}/invoices         create
+GET    /businesses/{business_id}/invoices         filtered list, newest first
+GET    /businesses/{business_id}/invoices/{id}    read
+PATCH  /businesses/{business_id}/invoices/{id}    partial update
+DELETE /businesses/{business_id}/invoices/{id}    delete (and its file)
+POST   /businesses/{business_id}/invoices/{id}/file   upload or replace the .xlsx
+GET    /businesses/{business_id}/invoices/{id}/file   a 60-second download link
+DELETE /businesses/{business_id}/invoices/{id}/file   delete the file
+
+Static paths such as /invoices/parse are registered before
+/invoices/{invoice_id}, so an id route can never shadow them.
+
+"Matched" means amount_matched > 0 here (matching itself arrives with N21):
+a matched invoice can't be deleted, its total can't go below the matched
+amount, and its direction and currency are locked.
+
+A file lives in Storage at {business_id}/{invoice_id}/{file_id}: ids only,
+never the person's file name. The object is uploaded before its row is
+written (and deleted again if the row fails); on delete the row goes first
+and the object after, so a failure leaves at most an unreferenced object.
+"""
+
+import datetime as dt
+import hashlib
+import logging
+import re
+import uuid
+from typing import Annotated
+
+from fastapi import File, HTTPException, Query, Response, UploadFile, status
+from sqlalchemy import Select, and_, not_, or_, select, tuple_
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.sql import func
+
+from autoledge.api.deps import CurrentBusiness, CurrentUser, DbSession, Storage
+from autoledge.api.pagination import decode_cursor, encode_cursor, like_pattern
+from autoledge.api.routers import business_router
+from autoledge.models import (
+    Counterparty,
+    Invoice,
+    InvoiceDirection,
+    InvoiceFile,
+    ReconciliationStatus,
+)
+from autoledge.schemas.invoice import (
+    InvoiceCreate,
+    InvoiceDetail,
+    InvoiceFileDownload,
+    InvoiceFileInfo,
+    InvoicePage,
+    InvoiceParseFields,
+    InvoiceParseResponse,
+    InvoiceResponse,
+    InvoiceUpdate,
+    ParseWarningResponse,
+)
+from autoledge.services import counterparties
+from autoledge.services.invoice_parser import (
+    TEMPLATE_VERSION,
+    InvoiceTemplateError,
+    parse_invoice,
+    validate_xlsx,
+)
+from autoledge.services.storage import XLSX_CONTENT_TYPE, StorageServiceError
+
+logger = logging.getLogger(__name__)
+
+router = business_router(tags=["invoices"])
+
+DUPLICATE_CONSTRAINT = "invoices_business_counterparty_direction_number_key"
+
+MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB, the invoice-files bucket's limit too
+DOWNLOAD_SECONDS = 60
+
+
+def read_upload(file: UploadFile) -> bytes:
+    """The uploaded bytes, reading at most 5 MB + 1 byte. 413 when larger."""
+    data = file.file.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(
+            status.HTTP_413_CONTENT_TOO_LARGE, detail="File is larger than 5 MB"
+        )
+    return data
+
+
+@router.post("/invoices/parse")
+def parse_invoice_file(
+    file: Annotated[UploadFile, File(description="An Invoice Template v1 .xlsx")],
+) -> InvoiceParseResponse:
+    """The invoice fields in the file, and warnings for anything to fix.
+
+    Writes nothing: the person reviews the fields, then saves the invoice and
+    uploads the file again with it.
+    """
+    data = read_upload(file)
+    try:
+        parsed = parse_invoice(data)
+    except InvoiceTemplateError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from None
+    return InvoiceParseResponse(
+        template_version=TEMPLATE_VERSION,
+        fields=InvoiceParseFields(
+            direction=parsed.direction,
+            invoice_number=parsed.invoice_number,
+            issue_date=parsed.issue_date,
+            due_date=parsed.due_date,
+            currency=parsed.currency,
+            total=parsed.total,
+            counterparty_name=parsed.counterparty_name,
+            notes=parsed.notes,
+        ),
+        warnings=[
+            ParseWarningResponse(
+                code=w.code, message=w.message, field=w.field, row=w.row
+            )
+            for w in parsed.warnings
+        ],
+    )
+
+
+# --- invoices ----------------------------------------------------------------
+
+
+def _overdue():
+    """Due before today (the database's current_date, UTC on Supabase) and
+    not fully matched. False when there is no due date."""
+    return and_(
+        Invoice.due_date.is_not(None),
+        Invoice.due_date < func.current_date(),
+        Invoice.reconciliation_status != ReconciliationStatus.MATCHED,
+    )
+
+
+def _invoices(business_id: uuid.UUID) -> Select:
+    """One row per invoice of the business: the invoice, its counterparty's
+    name, the overdue flag and its file (or None). No per-row queries."""
+    return (
+        select(Invoice, Counterparty.name, _overdue(), InvoiceFile)
+        .join(Counterparty, Counterparty.id == Invoice.counterparty_id)
+        .outerjoin(InvoiceFile, InvoiceFile.invoice_id == Invoice.id)
+        .where(Invoice.business_id == business_id)
+    )
+
+
+def _response(row) -> InvoiceResponse:
+    invoice, counterparty_name, overdue, file = row
+    # The columns the response shares with the model, plus the derived fields.
+    columns = {
+        name: getattr(invoice, name)
+        for name in InvoiceResponse.model_fields
+        if hasattr(Invoice, name)
+    }
+    return InvoiceResponse(
+        **columns,
+        counterparty_name=counterparty_name,
+        remaining=invoice.total - invoice.amount_matched,
+        overdue=overdue,
+        has_file=file is not None,
+    )
+
+
+def file_info(file: InvoiceFile) -> InvoiceFileInfo:
+    return InvoiceFileInfo(
+        id=file.id,
+        filename=file.original_filename,
+        content_type=file.content_type,
+        size_bytes=file.size_bytes,
+        uploaded_at=file.created_at,
+    )
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, detail="Invoice not found")
+
+
+def _detail(
+    db: DbSession, business_id: uuid.UUID, invoice_id: uuid.UUID
+) -> InvoiceDetail:
+    row = db.execute(_invoices(business_id).where(Invoice.id == invoice_id)).first()
+    if row is None:
+        raise _not_found()
+    file = row[3]
+    return InvoiceDetail(
+        **_response(row).model_dump(), file=file_info(file) if file else None
+    )
+
+
+def get_invoice_for_update(
+    db: DbSession, business_id: uuid.UUID, invoice_id: uuid.UUID
+) -> Invoice:
+    """The business's invoice, locked until the transaction ends. 404 when it
+    doesn't exist or belongs to another business."""
+    invoice = db.scalars(
+        select(Invoice)
+        .where(Invoice.id == invoice_id, Invoice.business_id == business_id)
+        .with_for_update()
+    ).one_or_none()
+    if invoice is None:
+        raise _not_found()
+    return invoice
+
+
+def _save(db: DbSession, invoice: Invoice) -> None:
+    """Flush the invoice in a savepoint; the duplicate rule becomes 409."""
+    try:
+        with db.begin_nested():
+            db.add(invoice)
+            db.flush()
+    except IntegrityError as exc:
+        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if constraint == DUPLICATE_CONSTRAINT:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail="An invoice with this number already exists for this "
+                "counterparty and direction",
+            ) from None
+        raise
+
+
+def delete_object(
+    storage: Storage, invoice_id: uuid.UUID, file_id: uuid.UUID, path: str
+) -> None:
+    """Best effort, after the row is committed: a leftover object is logged by
+    id only and never fails the request."""
+    try:
+        storage.delete(path)
+    except StorageServiceError:
+        logger.warning(
+            "Leftover invoice file object: invoice %s, file %s", invoice_id, file_id
+        )
+
+
+@router.post("/invoices", status_code=status.HTTP_201_CREATED)
+def create_invoice(
+    body: InvoiceCreate, ctx: CurrentBusiness, user: CurrentUser, db: DbSession
+) -> InvoiceDetail:
+    """Record an invoice. The counterparty is found by name (ignoring case,
+    accents, punctuation and legal forms) or created."""
+    counterparty = counterparties.get_or_create(
+        db, ctx.business.id, body.counterparty_name
+    )
+    invoice = Invoice(
+        **body.model_dump(exclude={"counterparty_name"}),
+        business_id=ctx.business.id,
+        counterparty_id=counterparty.id,
+        created_by=user.id,
+    )
+    _save(db, invoice)
+    db.commit()
+    return _detail(db, ctx.business.id, invoice.id)
+
+
+@router.get("/invoices")
+def list_invoices(
+    ctx: CurrentBusiness,
+    db: DbSession,
+    status_filter: Annotated[ReconciliationStatus | None, Query(alias="status")] = None,
+    direction: InvoiceDirection | None = None,
+    counterparty_id: uuid.UUID | None = None,
+    q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+    date_from: Annotated[dt.date | None, Query(alias="from")] = None,
+    date_to: Annotated[dt.date | None, Query(alias="to")] = None,
+    overdue: bool | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: str | None = None,
+) -> InvoicePage:
+    """The business's invoices, newest issue date first (then id).
+
+    `q` is a case-insensitive substring of the invoice number or the
+    counterparty name; `from` / `to` are inclusive issue dates. Pass
+    `next_cursor` back as `cursor` for the next page.
+    """
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="'from' must be on or before 'to'",
+        )
+
+    query = _invoices(ctx.business.id)
+    if status_filter:
+        query = query.where(Invoice.reconciliation_status == status_filter)
+    if direction:
+        query = query.where(Invoice.direction == direction)
+    if counterparty_id:
+        query = query.where(Invoice.counterparty_id == counterparty_id)
+    if q:
+        pattern = like_pattern(q)
+        query = query.where(
+            or_(
+                Invoice.invoice_number.ilike(pattern, escape="\\"),
+                Counterparty.name.ilike(pattern, escape="\\"),
+            )
+        )
+    if date_from:
+        query = query.where(Invoice.issue_date >= date_from)
+    if date_to:
+        query = query.where(Invoice.issue_date <= date_to)
+    if overdue is not None:
+        query = query.where(_overdue() if overdue else not_(_overdue()))
+    if cursor:
+        cursor_date, cursor_id = decode_cursor(cursor)
+        query = query.where(
+            tuple_(Invoice.issue_date, Invoice.id) < (cursor_date, cursor_id)
+        )
+
+    rows = db.execute(
+        query.order_by(Invoice.issue_date.desc(), Invoice.id.desc()).limit(limit + 1)
+    ).all()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    last = rows[-1][0] if more else None
+    return InvoicePage(
+        items=[_response(row) for row in rows],
+        next_cursor=encode_cursor(last.issue_date, last.id) if last else None,
+    )
+
+
+@router.get("/invoices/{invoice_id}")
+def get_invoice(
+    invoice_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession
+) -> InvoiceDetail:
+    return _detail(db, ctx.business.id, invoice_id)
+
+
+@router.patch("/invoices/{invoice_id}")
+def update_invoice(
+    invoice_id: uuid.UUID, body: InvoiceUpdate, ctx: CurrentBusiness, db: DbSession
+) -> InvoiceDetail:
+    """Change the fields sent. due_date and notes can be cleared with null."""
+    invoice = get_invoice_for_update(db, ctx.business.id, invoice_id)
+    changes = {name: getattr(body, name) for name in body.model_fields_set}
+
+    issue_date = changes.get("issue_date", invoice.issue_date)
+    due_date = changes.get("due_date", invoice.due_date)
+    if due_date is not None and due_date < issue_date:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Due date can't be before the issue date",
+        )
+    if "total" in changes and changes["total"] < invoice.amount_matched:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Total can't be below the amount already matched",
+        )
+    locked_change = any(
+        name in changes and changes[name] != getattr(invoice, name)
+        for name in ("direction", "currency")
+    )
+    if locked_change and invoice.amount_matched > 0:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Direction and currency can't change once the invoice is matched",
+        )
+
+    if "counterparty_name" in changes:
+        counterparty = counterparties.get_or_create(
+            db, ctx.business.id, changes.pop("counterparty_name")
+        )
+        invoice.counterparty_id = counterparty.id
+    for name, value in changes.items():
+        setattr(invoice, name, value)
+    _save(db, invoice)
+    db.commit()
+    return _detail(db, ctx.business.id, invoice_id)
+
+
+@router.delete("/invoices/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_invoice(
+    invoice_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession, storage: Storage
+) -> Response:
+    """Delete the invoice and its file. The counterparty stays."""
+    invoice = get_invoice_for_update(db, ctx.business.id, invoice_id)
+    if invoice.amount_matched > 0:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="Unmatch this invoice before deleting it"
+        )
+    # Read before the commit, which expires the (then deleted) row.
+    file = db.execute(
+        select(InvoiceFile.id, InvoiceFile.storage_path).where(
+            InvoiceFile.invoice_id == invoice.id
+        )
+    ).one_or_none()
+    db.delete(invoice)  # the file row goes with it (ON DELETE CASCADE)
+    db.commit()
+    if file is not None:
+        delete_object(storage, invoice_id, file.id, file.storage_path)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- the invoice's file ------------------------------------------------------
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def display_name(filename: str | None) -> str:
+    """The client's file name reduced to something safe to show and to offer
+    as the download name. Never used in a path or a log line."""
+    name = re.split(r"[\\/]", filename or "")[-1]
+    name = _CONTROL.sub("", name).strip()[:255]
+    return name or "invoice.xlsx"
+
+
+def _storage_unavailable() -> HTTPException:
+    return HTTPException(
+        status.HTTP_502_BAD_GATEWAY, detail="File storage is unavailable"
+    )
+
+
+def _file_of(
+    db: DbSession, business_id: uuid.UUID, invoice_id: uuid.UUID
+) -> InvoiceFile | None:
+    return db.scalars(
+        select(InvoiceFile).where(
+            InvoiceFile.business_id == business_id,
+            InvoiceFile.invoice_id == invoice_id,
+        )
+    ).one_or_none()
+
+
+def _no_file() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, detail="This invoice has no file")
+
+
+@router.post("/invoices/{invoice_id}/file", status_code=status.HTTP_201_CREATED)
+def upload_invoice_file(
+    invoice_id: uuid.UUID,
+    file: Annotated[UploadFile, File(description="Any .xlsx workbook, 5 MB at most")],
+    ctx: CurrentBusiness,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+) -> InvoiceFileInfo:
+    """Attach the workbook to the invoice, replacing any earlier file. The
+    type is checked by content; the name sent is kept for display only."""
+    data = read_upload(file)
+    try:
+        validate_xlsx(data)
+    except InvoiceTemplateError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from None
+
+    invoice = get_invoice_for_update(db, ctx.business.id, invoice_id)
+    file_id = uuid.uuid4()
+    path = f"{ctx.business.id}/{invoice.id}/{file_id}"
+    try:
+        storage.upload(path, data, XLSX_CONTENT_TYPE)
+    except StorageServiceError:
+        raise _storage_unavailable() from None
+
+    try:
+        old = _file_of(db, ctx.business.id, invoice.id)
+        old_object = (old.id, old.storage_path) if old else None
+        if old is not None:
+            db.delete(old)
+            db.flush()  # one file per invoice: the old row goes first
+        db.add(
+            InvoiceFile(
+                id=file_id,
+                business_id=ctx.business.id,
+                invoice_id=invoice.id,
+                storage_path=path,
+                original_filename=display_name(file.filename),
+                content_type=XLSX_CONTENT_TYPE,
+                size_bytes=len(data),
+                sha256=hashlib.sha256(data).hexdigest(),
+                uploaded_by=user.id,
+            )
+        )
+        db.commit()
+    except Exception:
+        delete_object(storage, invoice_id, file_id, path)
+        raise
+
+    if old_object is not None:
+        delete_object(storage, invoice_id, *old_object)
+    return file_info(db.get_one(InvoiceFile, file_id))
+
+
+@router.get("/invoices/{invoice_id}/file")
+def download_invoice_file(
+    invoice_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession, storage: Storage
+) -> InvoiceFileDownload:
+    """A link that serves the file for 60 seconds, made on each request."""
+    file = _file_of(db, ctx.business.id, invoice_id)
+    if file is None:
+        invoice = db.scalar(
+            select(Invoice.id).where(
+                Invoice.id == invoice_id, Invoice.business_id == ctx.business.id
+            )
+        )
+        raise _no_file() if invoice else _not_found()
+    try:
+        url = storage.signed_url(
+            file.storage_path,
+            expires_in=DOWNLOAD_SECONDS,
+            download_name=file.original_filename,
+        )
+    except StorageServiceError:
+        raise _storage_unavailable() from None
+    return InvoiceFileDownload(
+        url=url, filename=file.original_filename, expires_in=DOWNLOAD_SECONDS
+    )
+
+
+@router.delete("/invoices/{invoice_id}/file", status_code=status.HTTP_204_NO_CONTENT)
+def delete_invoice_file(
+    invoice_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession, storage: Storage
+) -> Response:
+    """Remove the file; the invoice stays."""
+    invoice = get_invoice_for_update(db, ctx.business.id, invoice_id)
+    file = _file_of(db, ctx.business.id, invoice.id)
+    if file is None:
+        raise _no_file()
+    file_id, path = file.id, file.storage_path  # the commit expires the row
+    db.delete(file)
+    db.commit()
+    delete_object(storage, invoice_id, file_id, path)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

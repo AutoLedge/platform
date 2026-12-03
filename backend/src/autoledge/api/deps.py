@@ -6,6 +6,7 @@ Routes import from here, never from core.security or db.session directly:
     CurrentUser     the verified, signed-in User (401 otherwise)
     CurrentBusiness the business in the path + the caller's role (404 if not a member)
     OwnerBusiness   the same, but only for the business owner (403 otherwise)
+    Storage         the invoice-files Storage service (tests override get_storage)
 
 FastAPI resolves each dependency once per request, so a route can ask for
 CurrentUser and CurrentBusiness and they share one user lookup and one session.
@@ -27,8 +28,10 @@ from autoledge.core.security import (
 )
 from autoledge.db.session import get_db
 from autoledge.models import Business, BusinessMembership, MembershipRole, User
+from autoledge.services.storage import StorageService, get_storage
 
 DbSession = Annotated[Session, Depends(get_db)]
+Storage = Annotated[StorageService, Depends(get_storage)]
 
 # auto_error=False: a missing header is reported by get_current_user as 401
 # (HTTPBearer's own error status has varied between FastAPI versions).

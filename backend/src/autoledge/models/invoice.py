@@ -12,6 +12,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Text,
     UniqueConstraint,
     Uuid,
@@ -163,6 +164,8 @@ class Invoice(TimestampMixin, Base):
         ),
         # Target of invoice_files' composite foreign key.
         UniqueConstraint("id", "business_id", name="invoices_id_business_id_key"),
+        # The invoice list: one business, newest issue date first, keyset on id.
+        Index("invoices_business_issue_date_idx", "business_id", "issue_date", "id"),
         CheckConstraint(
             "direction in ({})".format(
                 ", ".join(f"'{d.value}'" for d in InvoiceDirection)

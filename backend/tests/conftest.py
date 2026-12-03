@@ -40,6 +40,9 @@ TEST_ENV = {
     "PLAID_SECRET": "test-secret",
     "PLAID_COUNTRY_CODES": "CA,US",
     "PLAID_TOKEN_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+    # A dummy: the autouse fixture below stops any real Storage call, and the
+    # local-Storage tests get the stack's real key from the CLI at run time.
+    "SUPABASE_SECRET_KEY": "test-supabase-secret-key",
     # Blank parses to None (unset), and stops the env file from supplying one.
     "PLAID_WEBHOOK_URL": "",
 }
@@ -57,6 +60,100 @@ def no_plaid_network(monkeypatch):
         raise AssertionError("Tests must not call Plaid")
 
     monkeypatch.setattr(plaid_service, "client", refuse)
+
+
+# Fixtures that give a test its own Storage: the real local stack, or an
+# in-memory fake. Any other test that reaches the network fails loudly.
+STORAGE_FIXTURES = ("local_storage", "fake_storage")
+
+
+@pytest.fixture(autouse=True)
+def no_storage_network(request, monkeypatch):
+    """Tests never talk to Storage unless they ask for a Storage fixture."""
+    if any(name in request.fixturenames for name in STORAGE_FIXTURES):
+        return
+    from autoledge.services import storage as storage_service
+
+    def refuse(*args, **kwargs):
+        raise AssertionError(
+            "Tests must not call Storage (use local_storage or a fake)"
+        )
+
+    monkeypatch.setattr(storage_service, "_network_transport", refuse)
+
+
+@pytest.fixture
+def fake_storage():
+    """An in-memory Storage that the app's routes use instead of the real one
+    (see tests/fakes.py). Set `.failing = {"delete"}` to simulate an outage."""
+    from autoledge.main import app
+    from autoledge.services.storage import get_storage
+    from tests.fakes import FakeStorage
+
+    fake = FakeStorage()
+    app.dependency_overrides[get_storage] = lambda: fake
+    try:
+        yield fake
+    finally:
+        app.dependency_overrides.pop(get_storage, None)
+
+
+@pytest.fixture(scope="session")
+def local_storage_key():
+    """The local stack's secret key, read from the Supabase CLI at run time.
+    Never printed: a failure message names the problem, not the output."""
+    try:
+        result = subprocess.run(
+            ["supabase", "status", "-o", "env"],
+            cwd=BACKEND,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        result = None
+    values = {}
+    if result is not None and result.returncode == 0:
+        for line in result.stdout.splitlines():
+            name, sep, value = line.partition("=")
+            if sep:
+                values[name.strip()] = value.strip().strip('"')
+    key = values.get("SECRET_KEY") or values.get("SERVICE_ROLE_KEY")
+    if not key:
+        pytest.exit(
+            "Local Supabase Storage not available (the Supabase CLI is missing or "
+            "the stack is stopped). Start it with: cd backend; supabase start",
+            returncode=3,
+        )
+    from pydantic import SecretStr
+
+    return SecretStr(key)
+
+
+@pytest.fixture
+def local_storage(engine, local_storage_key):
+    """The real invoice-files bucket on the local stack (created by the
+    migrations, which `engine` applies). Every path passed to upload() is
+    deleted when the test ends."""
+    from autoledge.core.config import settings
+    from autoledge.services.storage import StorageService
+
+    class TrackingStorage(StorageService):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.created: list[str] = []
+
+        def upload(self, path, data, content_type):
+            self.created.append(path)
+            super().upload(path, data, content_type)
+
+    service = TrackingStorage(settings.SUPABASE_URL, local_storage_key)
+    try:
+        yield service
+    finally:
+        for path in service.created:
+            StorageService(settings.SUPABASE_URL, local_storage_key).delete(path)
 
 
 def _database_url() -> str:
