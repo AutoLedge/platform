@@ -6,6 +6,7 @@ from autoledge.api.routes import (
     businesses,
     forecast,
     health,
+    invoices,
     me,
     plaid,
     transactions,
@@ -35,3 +36,4 @@ app.include_router(plaid.router)
 app.include_router(accounts.router)
 app.include_router(transactions.router)
 app.include_router(forecast.router)
+app.include_router(invoices.router)
