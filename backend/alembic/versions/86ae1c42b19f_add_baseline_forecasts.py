@@ -1,7 +1,7 @@
 """add baseline forecasts
 
 Revision ID: 86ae1c42b19f
-Revises: 4f85bbbc5bde
+Revises: 4f74c8c74fce
 Create Date: 2026-11-30
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "86ae1c42b19f"
-down_revision: Union[str, Sequence[str], None] = "4f85bbbc5bde"
+down_revision: Union[str, Sequence[str], None] = "4f74c8c74fce"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
