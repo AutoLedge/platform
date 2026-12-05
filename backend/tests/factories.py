@@ -11,10 +11,17 @@ from autoledge.models import (
     Business,
     BusinessMembership,
     Counterparty,
+    FinancialAccount,
     Invoice,
     InvoiceDirection,
     InvoiceFile,
+    MatchSource,
+    MatchStatus,
     MembershipRole,
+    PlaidEnvironment,
+    PlaidItem,
+    ReconciliationMatch,
+    Transaction,
     User,
 )
 
@@ -128,3 +135,95 @@ def make_invoice_file(
     session.add(invoice_file)
     session.flush()
     return invoice_file
+
+
+def make_plaid_item(session, business: Business, **overrides) -> PlaidItem:
+    """An Item with a dummy token ciphertext: tests never call Plaid."""
+    values = {
+        "business_id": business.id,
+        "plaid_item_id": f"item-{uuid.uuid4()}",
+        "access_token_ciphertext": "not-a-real-token",
+        "plaid_environment": PlaidEnvironment.SANDBOX,
+        "institution_name": "Test Bank",
+    } | overrides
+    item = PlaidItem(**values)
+    session.add(item)
+    session.flush()
+    return item
+
+
+def make_financial_account(
+    session, business: Business, item: PlaidItem | None = None, **overrides
+) -> FinancialAccount:
+    """item=None: an account with no Item (as after the Item was removed)."""
+    values = {
+        "business_id": business.id,
+        "plaid_item_id": item.id if item else None,
+        "plaid_account_id": f"acc-{uuid.uuid4()}",
+        "name": "Business Chequing",
+        "mask": "4821",
+        "type": "depository",
+        "currency": "CAD",
+    } | overrides
+    account = FinancialAccount(**values)
+    session.add(account)
+    session.flush()
+    return account
+
+
+def make_transaction(session, account: FinancialAccount, **overrides) -> Transaction:
+    """Posted, live, CAD, 100.00 money out (Plaid sign: positive = out)."""
+    values = {
+        "business_id": account.business_id,
+        "account_id": account.id,
+        "plaid_transaction_id": f"txn-{uuid.uuid4()}",
+        "amount": Decimal("100.00"),
+        "currency": "CAD",
+        "date": dt.date(2026, 11, 20),
+        "pending": False,
+        "removed_at": None,
+        "description": "POS ACME SUPPLIES 1234",
+        "merchant_name": "Acme Supplies",
+        "category": None,
+    } | overrides
+    transaction = Transaction(**values)
+    session.add(transaction)
+    session.flush()
+    return transaction
+
+
+_DEFAULT = object()
+
+
+def make_match(
+    session,
+    invoice: Invoice,
+    transaction: Transaction,
+    *,
+    status=MatchStatus.CONFIRMED,
+    amount=_DEFAULT,
+    source=MatchSource.MANUAL,
+    score=None,
+    reasons=None,
+    decided_by: User | None = None,
+    business_id=None,
+) -> ReconciliationMatch:
+    """A stored decision. amount defaults to the invoice's total when
+    confirmed and to None when rejected. Does NOT update the invoice's
+    amount_matched: tests that need it set it themselves."""
+    if amount is _DEFAULT:
+        amount = invoice.total if status == MatchStatus.CONFIRMED else None
+    match = ReconciliationMatch(
+        business_id=business_id or invoice.business_id,
+        invoice_id=invoice.id,
+        transaction_id=transaction.id,
+        amount=amount,
+        status=status,
+        source=source,
+        score=score,
+        reasons=reasons,
+        decided_by=decided_by.id if decided_by else None,
+    )
+    session.add(match)
+    session.flush()
+    return match

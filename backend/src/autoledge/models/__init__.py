@@ -11,6 +11,11 @@ from autoledge.models.invoice import (
     ReconciliationStatus,
 )
 from autoledge.models.plaid import PlaidEnvironment, PlaidItem
+from autoledge.models.reconciliation import (
+    MatchSource,
+    MatchStatus,
+    ReconciliationMatch,
+)
 from autoledge.models.transaction import Transaction
 from autoledge.models.user import User
 
@@ -23,9 +28,12 @@ __all__ = [
     "Invoice",
     "InvoiceDirection",
     "InvoiceFile",
+    "MatchSource",
+    "MatchStatus",
     "MembershipRole",
     "PlaidEnvironment",
     "PlaidItem",
+    "ReconciliationMatch",
     "ReconciliationStatus",
     "Transaction",
     "User",
