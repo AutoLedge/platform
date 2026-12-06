@@ -1,6 +1,10 @@
 """Reconciliation of one business's invoices and bank transactions. Any member.
 
-GET /businesses/{business_id}/reconciliation/summary   counts and open amounts
+GET    /businesses/{business_id}/reconciliation/summary      counts and open amounts
+POST   /businesses/{business_id}/reconciliation/matches      confirm or reject a pair
+DELETE /businesses/{business_id}/reconciliation/matches/{id} unmatch (delete a decision)
+POST   /businesses/{business_id}/transactions/{id}/no-invoice   mark "No invoice needed"
+DELETE /businesses/{business_id}/transactions/{id}/no-invoice   clear the mark
 
 Payable invoices are paid by money out (Plaid amount > 0) and receivable
 invoices by money in (amount < 0). Only decisions are stored; everything else
@@ -11,12 +15,15 @@ import uuid
 from collections import defaultdict
 from decimal import Decimal
 
+from fastapi import HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from autoledge.api.deps import CurrentBusiness, DbSession
+from autoledge.api.deps import CurrentBusiness, CurrentUser, DbSession
 from autoledge.api.routers import business_router
+from autoledge.api.routes.transactions import transaction_response
 from autoledge.models import (
+    FinancialAccount,
     Invoice,
     InvoiceDirection,
     ReconciliationStatus,
@@ -25,9 +32,13 @@ from autoledge.models import (
 from autoledge.schemas.reconciliation import (
     CurrencyAmounts,
     InvoiceCounts,
+    MatchCreate,
+    MatchResponse,
     ReconciliationSummary,
     TransactionCounts,
 )
+from autoledge.schemas.transaction import TransactionResponse
+from autoledge.services import reconciliation_store as store
 from autoledge.services.reconciliation_queries import (
     TransactionStatus,
     confirmed_allocations,
@@ -164,3 +175,89 @@ def get_summary(ctx: CurrentBusiness, db: DbSession) -> ReconciliationSummary:
     """Invoice and transaction counts by status, and the open amounts per
     currency. Transaction counts cover live transactions only."""
     return build_summary(db, ctx.business.id)
+
+
+# --- decisions ----------------------------------------------------------------
+
+
+def _http_error(exc: store.ReconciliationError) -> HTTPException:
+    code = {
+        store.NotFoundError: status.HTTP_404_NOT_FOUND,
+        store.InvalidError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+        store.ConflictError: status.HTTP_409_CONFLICT,
+    }[type(exc)]
+    return HTTPException(code, detail=exc.message)
+
+
+@router.post("/reconciliation/matches", status_code=status.HTTP_201_CREATED)
+def create_match(
+    body: MatchCreate, ctx: CurrentBusiness, user: CurrentUser, db: DbSession
+) -> MatchResponse:
+    """Confirm or reject a pair. A confirmation allocates `amount` of the
+    transaction to the invoice (by default as much as both have left) and
+    updates the invoice's amount_matched."""
+    try:
+        match = store.decide(
+            db,
+            ctx.business.id,
+            user.id,
+            body.invoice_id,
+            body.transaction_id,
+            body.decision,
+            body.amount,
+            body.source,
+        )
+    except store.ReconciliationError as exc:
+        raise _http_error(exc) from None
+    db.commit()
+    return MatchResponse.model_validate(match)
+
+
+@router.delete(
+    "/reconciliation/matches/{match_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+def delete_match(match_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession) -> Response:
+    """Unmatch: delete the decision, confirmed or rejected. Works for a match
+    whose transaction the bank removed."""
+    try:
+        store.unmatch(db, ctx.business.id, match_id)
+    except store.ReconciliationError as exc:
+        raise _http_error(exc) from None
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- No invoice needed --------------------------------------------------------
+
+
+def _transaction(db: Session, txn: Transaction) -> TransactionResponse:
+    account = db.get_one(FinancialAccount, txn.account_id)
+    return transaction_response(txn, account.name, account.mask)
+
+
+@router.post("/transactions/{transaction_id}/no-invoice")
+def mark_no_invoice(
+    transaction_id: uuid.UUID, ctx: CurrentBusiness, user: CurrentUser, db: DbSession
+) -> TransactionResponse:
+    """Mark a posted transaction as never having an invoice (a bank fee, a
+    transfer). Refused while it has a confirmed match. Marking twice is fine."""
+    try:
+        txn = store.mark_no_invoice(db, ctx.business.id, user.id, transaction_id)
+    except store.ReconciliationError as exc:
+        raise _http_error(exc) from None
+    db.commit()
+    return _transaction(db, txn)
+
+
+@router.delete("/transactions/{transaction_id}/no-invoice")
+def unmark_no_invoice(
+    transaction_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession
+) -> TransactionResponse:
+    """Clear the mark, so the transaction can be matched again. Clearing an
+    unmarked transaction is fine."""
+    try:
+        txn = store.unmark_no_invoice(db, ctx.business.id, transaction_id)
+    except store.ReconciliationError as exc:
+        raise _http_error(exc) from None
+    db.commit()
+    return _transaction(db, txn)

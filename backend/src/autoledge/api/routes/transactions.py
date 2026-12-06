@@ -23,6 +23,24 @@ from autoledge.schemas.transaction import TransactionPage, TransactionResponse
 router = business_router(tags=["transactions"])
 
 
+def transaction_response(
+    txn: Transaction, account_name: str, account_mask: str | None
+) -> TransactionResponse:
+    return TransactionResponse(
+        id=txn.id,
+        account_id=txn.account_id,
+        account_name=account_name,
+        account_mask=account_mask,
+        amount=txn.amount,
+        currency=txn.currency,
+        date=txn.date,
+        pending=txn.pending,
+        description=txn.description,
+        merchant_name=txn.merchant_name,
+        category=txn.category,
+    )
+
+
 @router.get("/transactions")
 def list_transactions(
     ctx: CurrentBusiness,
@@ -83,22 +101,7 @@ def list_transactions(
     more = len(rows) > limit
     rows = rows[:limit]
 
-    items = [
-        TransactionResponse(
-            id=txn.id,
-            account_id=txn.account_id,
-            account_name=account_name,
-            account_mask=account_mask,
-            amount=txn.amount,
-            currency=txn.currency,
-            date=txn.date,
-            pending=txn.pending,
-            description=txn.description,
-            merchant_name=txn.merchant_name,
-            category=txn.category,
-        )
-        for txn, account_name, account_mask in rows
-    ]
+    items = [transaction_response(*row) for row in rows]
     last = rows[-1][0] if more else None
     return TransactionPage(
         items=items,

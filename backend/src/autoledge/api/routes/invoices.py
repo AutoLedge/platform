@@ -14,9 +14,11 @@ DELETE /businesses/{business_id}/invoices/{id}/file   delete the file
 Static paths such as /invoices/parse are registered before
 /invoices/{invoice_id}, so an id route can never shadow them.
 
-"Matched" means amount_matched > 0 here (matching itself arrives with N21):
-a matched invoice can't be deleted, its total can't go below the matched
-amount, and its direction and currency are locked.
+amount_matched is the sum of the invoice's confirmed matches (the
+reconciliation service keeps it so), so amount_matched > 0 here means "has a
+confirmed match". Such an invoice can't be deleted, its total can't go below
+the matched amount, and its direction and currency are locked. Rejected
+matches lock nothing, and are deleted with the invoice.
 
 A file lives in Storage at {business_id}/{invoice_id}/{file_id}: ids only,
 never the person's file name. The object is uploaded before its row is
@@ -322,7 +324,9 @@ def get_invoice(
 def update_invoice(
     invoice_id: uuid.UUID, body: InvoiceUpdate, ctx: CurrentBusiness, db: DbSession
 ) -> InvoiceDetail:
-    """Change the fields sent. due_date and notes can be cleared with null."""
+    """Change the fields sent. due_date and notes can be cleared with null.
+    With a confirmed match, total can't go below amount_matched and direction
+    and currency can't change."""
     invoice = get_invoice_for_update(db, ctx.business.id, invoice_id)
     changes = {name: getattr(body, name) for name in body.model_fields_set}
 
@@ -364,7 +368,8 @@ def update_invoice(
 def delete_invoice(
     invoice_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession, storage: Storage
 ) -> Response:
-    """Delete the invoice and its file. The counterparty stays."""
+    """Delete the invoice, its file and its rejected matches. Refused while
+    it has a confirmed match. The counterparty stays."""
     invoice = get_invoice_for_update(db, ctx.business.id, invoice_id)
     if invoice.amount_matched > 0:
         raise HTTPException(
