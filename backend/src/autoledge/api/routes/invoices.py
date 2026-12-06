@@ -32,9 +32,8 @@ import uuid
 from typing import Annotated
 
 from fastapi import File, HTTPException, Query, Response, UploadFile, status
-from sqlalchemy import Select, and_, not_, or_, select, tuple_
+from sqlalchemy import Select, not_, or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.sql import func
 
 from autoledge.api.deps import CurrentBusiness, CurrentUser, DbSession, Storage
 from autoledge.api.pagination import decode_cursor, encode_cursor, like_pattern
@@ -65,6 +64,7 @@ from autoledge.services.invoice_parser import (
     parse_invoice,
     validate_xlsx,
 )
+from autoledge.services.reconciliation_queries import overdue as is_overdue
 from autoledge.services.storage import XLSX_CONTENT_TYPE, StorageServiceError
 
 logger = logging.getLogger(__name__)
@@ -127,21 +127,11 @@ def parse_invoice_file(
 # --- invoices ----------------------------------------------------------------
 
 
-def _overdue():
-    """Due before today (the database's current_date, UTC on Supabase) and
-    not fully matched. False when there is no due date."""
-    return and_(
-        Invoice.due_date.is_not(None),
-        Invoice.due_date < func.current_date(),
-        Invoice.reconciliation_status != ReconciliationStatus.MATCHED,
-    )
-
-
 def _invoices(business_id: uuid.UUID) -> Select:
     """One row per invoice of the business: the invoice, its counterparty's
     name, the overdue flag and its file (or None). No per-row queries."""
     return (
-        select(Invoice, Counterparty.name, _overdue(), InvoiceFile)
+        select(Invoice, Counterparty.name, is_overdue(), InvoiceFile)
         .join(Counterparty, Counterparty.id == Invoice.counterparty_id)
         .outerjoin(InvoiceFile, InvoiceFile.invoice_id == Invoice.id)
         .where(Invoice.business_id == business_id)
@@ -302,7 +292,7 @@ def list_invoices(
     if date_to:
         query = query.where(Invoice.issue_date <= date_to)
     if overdue is not None:
-        query = query.where(_overdue() if overdue else not_(_overdue()))
+        query = query.where(is_overdue() if overdue else not_(is_overdue()))
     if cursor:
         cursor_date, cursor_id = decode_cursor(cursor)
         query = query.where(
