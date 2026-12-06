@@ -515,3 +515,61 @@ def transaction_candidates(
     return _rank(
         [(row.view, txn.view, row, matches.get(row.invoice.id)) for row in others]
     )
+
+
+# --- reads: needs attention ---------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class AttentionRow:
+    """A confirmed match that is no longer true, and why."""
+
+    match: ReconciliationMatch
+    invoice: Invoice
+    counterparty_name: str
+    txn: Transaction
+    reasons: list[str]  # needs_attention_reasons' codes, never empty
+
+
+def needs_attention_matches(db: Session, business_id: uuid.UUID) -> list[AttentionRow]:
+    """The business's confirmed matches whose transaction the bank removed or
+    changed, newest decision first. One query loads every confirmed match with
+    its invoice, transaction and the transaction's confirmed allocation; the
+    rules run in Python (needs_attention_reasons), so the list, the summary
+    count and the sync notice share one source of truth. A business has at
+    most a few hundred confirmed matches."""
+    allocations = confirmed_allocations(business_id)
+    rows = db.execute(
+        select(
+            ReconciliationMatch,
+            Invoice,
+            Counterparty.name,
+            Counterparty.normalized_name,
+            Transaction,
+            allocated(allocations),
+        )
+        .join(Invoice, Invoice.id == ReconciliationMatch.invoice_id)
+        .join(Counterparty, Counterparty.id == Invoice.counterparty_id)
+        .join(Transaction, Transaction.id == ReconciliationMatch.transaction_id)
+        .outerjoin(allocations, allocations.c.transaction_id == Transaction.id)
+        .where(
+            ReconciliationMatch.business_id == business_id,
+            ReconciliationMatch.status == MatchStatus.CONFIRMED,
+        )
+        .order_by(ReconciliationMatch.decided_at.desc(), ReconciliationMatch.id)
+    ).all()
+    flagged = []
+    for match, invoice, name, normalized, txn, amount_allocated in rows:
+        reasons = engine.needs_attention_reasons(
+            match.amount,
+            _invoice_view(invoice, normalized, invoice.amount_matched),
+            _transaction_view(txn, amount_allocated),
+        )
+        if reasons:
+            flagged.append(AttentionRow(match, invoice, name, txn, reasons))
+    return flagged
+
+
+def needs_attention_ids(db: Session, business_id: uuid.UUID) -> set[uuid.UUID]:
+    """The ids of the matches needs_attention_matches lists."""
+    return {row.match.id for row in needs_attention_matches(db, business_id)}

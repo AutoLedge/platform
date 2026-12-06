@@ -5,7 +5,9 @@ POST /businesses/{business_id}/plaid/items        owner: store a connection,
                                                   then run its first sync
 GET  /businesses/{business_id}/plaid/items        member: list connections
 POST /businesses/{business_id}/plaid/items/{id}/sync
-                                                  member: sync one connection now
+                                                  member: sync one connection now,
+                                                  and report reconciliation
+                                                  matches it put in Needs attention
 DELETE /businesses/{business_id}/plaid/items/{id} owner: remove a connection
 
 Plaid failures are logged by the service (codes only) and reported to the
@@ -28,12 +30,13 @@ from autoledge.models import FinancialAccount, PlaidItem
 from autoledge.schemas.plaid import (
     AccountResponse,
     LinkTokenResponse,
+    NeedsAttentionNotice,
     PlaidItemCreate,
     PlaidItemResponse,
     SyncResponse,
 )
 from autoledge.services import plaid as plaid_service
-from autoledge.services import plaid_sync
+from autoledge.services import plaid_sync, reconciliation_store
 
 logger = logging.getLogger(__name__)
 
@@ -260,18 +263,35 @@ def list_items(ctx: CurrentBusiness, db: DbSession) -> list[PlaidItemResponse]:
     return [item_response(item) for item in items]
 
 
+def _needs_attention(
+    db: Session, business_id: uuid.UUID, item_id: uuid.UUID
+) -> set[uuid.UUID] | None:
+    """The ids of the matches needing attention, or None if that fails: the
+    notice is a courtesy and must never cost the sync its response."""
+    try:
+        return reconciliation_store.needs_attention_ids(db, business_id)
+    except Exception:
+        logger.warning("Needs attention check failed for Plaid item %s", item_id)
+        db.rollback()
+        return None
+
+
 @router.post("/plaid/items/{item_id}/sync")
 def sync_item(item_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession) -> SyncResponse:
     """Pull this connection's new, changed and removed transactions from Plaid
-    now. Any member can refresh"""
+    now. Any member can refresh. `needs_attention` counts the confirmed
+    reconciliation matches this sync made untrue (`new`) and all of them now
+    (`total`); null if it couldn't be computed."""
+    business_id = ctx.business.id
     item = db.scalar(
         select(PlaidItem).where(
-            PlaidItem.id == item_id, PlaidItem.business_id == ctx.business.id
+            PlaidItem.id == item_id, PlaidItem.business_id == business_id
         )
     )
     if item is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=CONNECTION_NOT_FOUND)
 
+    flagged_before = _needs_attention(db, business_id, item_id)
     try:
         result = plaid_sync.sync_item(db, item)
     except plaid_sync.SyncAlreadyRunning as exc:
@@ -284,6 +304,14 @@ def sync_item(item_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession) -> SyncRe
     ) as exc:
         raise (_plaid_error(exc) or _unavailable()) from exc
 
+    notice = None
+    if flagged_before is not None:
+        flagged_after = _needs_attention(db, business_id, item_id)
+        if flagged_after is not None:
+            notice = NeedsAttentionNotice(
+                new=len(flagged_after - flagged_before), total=len(flagged_after)
+            )
+
     item = db.scalar(
         select(PlaidItem)
         .where(PlaidItem.id == item_id)
@@ -294,6 +322,7 @@ def sync_item(item_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession) -> SyncRe
         modified=result.modified,
         removed=result.removed,
         item=item_response(item),  # type: ignore
+        needs_attention=notice,
     )
 
 

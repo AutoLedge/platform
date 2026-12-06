@@ -10,12 +10,17 @@ POST   /reconciliation/matches              confirm or reject a pair
 DELETE /reconciliation/matches/{id}         unmatch (delete a decision)
 POST   /transactions/{id}/no-invoice        mark "No invoice needed"
 DELETE /transactions/{id}/no-invoice        clear the mark
+GET    /reconciliation/needs-attention      confirmed matches no longer true
 
 Payable invoices are paid by money out (Plaid amount > 0) and receivable
 invoices by money in (amount < 0). Only decisions are stored; everything else
 here is computed when asked. Suggestions are the whole list, recomputed on
 each request (three queries over the open invoices and transactions): fine
 for one small business.
+
+Needs attention is computed the same way, from the transactions as of the last
+sync: a confirmed match is listed when the bank later removed or changed its
+transaction. The only fix is to unmatch it.
 """
 
 import uuid
@@ -49,6 +54,10 @@ from autoledge.schemas.reconciliation import (
     InvoiceCounts,
     MatchCreate,
     MatchResponse,
+    NeedsAttentionInvoice,
+    NeedsAttentionItem,
+    NeedsAttentionList,
+    NeedsAttentionTransaction,
     ReasonResponse,
     ReconciliationSummary,
     SuggestionInvoice,
@@ -185,12 +194,13 @@ def _amounts(db: Session, business_id: uuid.UUID) -> list[CurrencyAmounts]:
 
 
 def build_summary(db: Session, business_id: uuid.UUID) -> ReconciliationSummary:
-    """Seven queries, whatever the amount of data: four for the counts and
-    amounts, three for the suggestion list."""
+    """Eight queries, whatever the amount of data: four for the counts and
+    amounts, three for the suggestion list, one for needs attention."""
     return ReconciliationSummary(
         invoices=_invoice_counts(db, business_id),
         transactions=_transaction_counts(db, business_id),
         open_suggestions=len(store.suggestions(db, business_id).items),
+        needs_attention=len(store.needs_attention_ids(db, business_id)),
         amounts=_amounts(db, business_id),
     )
 
@@ -198,8 +208,8 @@ def build_summary(db: Session, business_id: uuid.UUID) -> ReconciliationSummary:
 @router.get("/reconciliation/summary")
 def get_summary(ctx: CurrentBusiness, db: DbSession) -> ReconciliationSummary:
     """Invoice and transaction counts by status, the number of open
-    suggestions, and the open amounts per currency. Transaction counts cover
-    live transactions only."""
+    suggestions and of matches needing attention, and the open amounts per
+    currency. Transaction counts cover live transactions only."""
     return build_summary(db, ctx.business.id)
 
 
@@ -328,6 +338,37 @@ def list_transaction_candidates(
             )
             for c in candidates
         ]
+    )
+
+
+@router.get("/reconciliation/needs-attention")
+def list_needs_attention(ctx: CurrentBusiness, db: DbSession) -> NeedsAttentionList:
+    """Confirmed matches whose transaction the bank removed or changed since,
+    newest decision first, each with its reasons. Only as fresh as the last
+    sync. Unmatch one to clear it."""
+    rows = store.needs_attention_matches(db, ctx.business.id)
+    return NeedsAttentionList(
+        items=[
+            NeedsAttentionItem(
+                match_id=row.match.id,
+                amount=row.match.amount,
+                decided_at=row.match.decided_at,
+                reasons=row.reasons,
+                invoice=NeedsAttentionInvoice(
+                    id=row.invoice.id,
+                    invoice_number=row.invoice.invoice_number,
+                    counterparty_name=row.counterparty_name,
+                    direction=row.invoice.direction,
+                    currency=row.invoice.currency,
+                    total=row.invoice.total,
+                ),
+                transaction=NeedsAttentionTransaction.model_validate(
+                    row.txn, from_attributes=True
+                ),
+            )
+            for row in rows
+        ],
+        total=len(rows),
     )
 
 

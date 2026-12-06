@@ -1,7 +1,7 @@
 import datetime as dt
 import uuid
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -49,6 +49,8 @@ class ReconciliationSummary(BaseModel):
     transactions: TransactionCounts
     # The length of the suggestion list (GET .../reconciliation/suggestions).
     open_suggestions: int
+    # The total of GET .../reconciliation/needs-attention.
+    needs_attention: int
     # One entry per currency with an amount above 0, sorted by currency.
     amounts: list[CurrencyAmounts]
 
@@ -172,3 +174,53 @@ class TransactionCandidateList(BaseModel):
 class InvoiceCandidateList(BaseModel):
     # Best first, at most 50. Not limited to exact amounts or to suggestions.
     items: list[InvoiceCandidate]
+
+
+# --- needs attention -----------------------------------------------------------
+
+NeedsAttentionReason = Literal[
+    "transaction_removed",  # the bank removed the transaction
+    "amount_changed",  # it is now less than what is allocated to it
+    "currency_changed",  # its currency is now missing or not the invoice's
+    "direction_changed",  # its sign no longer fits the invoice's direction
+    "now_pending",  # it went back to pending
+]
+
+
+class NeedsAttentionInvoice(BaseModel):
+    id: uuid.UUID
+    invoice_number: str
+    counterparty_name: str
+    direction: InvoiceDirection
+    currency: str
+    total: Decimal
+
+
+class NeedsAttentionTransaction(BaseModel):
+    """As the bank has it now. amount keeps Plaid's sign: positive = out."""
+
+    id: uuid.UUID
+    date: dt.date
+    amount: Decimal
+    currency: str | None
+    description: str
+    merchant_name: str | None
+    pending: bool
+    removed_at: dt.datetime | None
+
+
+class NeedsAttentionItem(BaseModel):
+    """A confirmed match that stopped being true. The fix is to unmatch it
+    (DELETE .../reconciliation/matches/{match_id})."""
+
+    match_id: uuid.UUID
+    amount: Decimal  # what the match allocates
+    decided_at: dt.datetime
+    reasons: list[NeedsAttentionReason]  # in this fixed order, never empty
+    invoice: NeedsAttentionInvoice
+    transaction: NeedsAttentionTransaction
+
+
+class NeedsAttentionList(BaseModel):
+    items: list[NeedsAttentionItem]  # newest decision first
+    total: int
