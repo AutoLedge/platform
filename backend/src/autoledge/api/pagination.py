@@ -1,5 +1,5 @@
 """Keyset pagination and search helpers shared by the list endpoints
-(transactions, invoices)."""
+(transactions, invoices, reconciliation suggestions)."""
 
 import base64
 import binascii
@@ -20,9 +20,34 @@ def decode_cursor(cursor: str) -> tuple[dt.date, uuid.UUID]:
         date_text, id_text = raw.split("|")
         return dt.date.fromisoformat(date_text), uuid.UUID(id_text)
     except (binascii.Error, UnicodeError, ValueError) as exc:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, detail="Invalid cursor"
-        ) from exc
+        raise _invalid_cursor() from exc
+
+
+def _invalid_cursor() -> HTTPException:
+    return HTTPException(status.HTTP_400_BAD_REQUEST, detail="Invalid cursor")
+
+
+SuggestionKey = tuple[int, int, str, str]
+
+
+def encode_suggestion_cursor(key: SuggestionKey) -> str:
+    """Opaque cursor: the sort key (-points, closeness, invoice id,
+    transaction id) of the last suggestion returned."""
+    return base64.urlsafe_b64encode("|".join(map(str, key)).encode()).decode()
+
+
+def decode_suggestion_cursor(cursor: str) -> SuggestionKey:
+    try:
+        raw = base64.urlsafe_b64decode(cursor.encode()).decode()
+        points, closeness, invoice_id, txn_id = raw.split("|")
+        return (
+            int(points),
+            int(closeness),
+            str(uuid.UUID(invoice_id)),
+            str(uuid.UUID(txn_id)),
+        )
+    except (binascii.Error, UnicodeError, ValueError) as exc:
+        raise _invalid_cursor() from exc
 
 
 def like_pattern(text: str) -> str:

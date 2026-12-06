@@ -121,6 +121,7 @@ def test_empty_business_is_all_zeros(client, url, auth):
             "no_invoice_needed": 0,
             "pending": 0,
         },
+        "open_suggestions": 0,
         "amounts": [],
     }
 
@@ -227,7 +228,7 @@ def test_a_constant_number_of_queries(db_session, business, owner):
         build_summary(db_session, business.id)
     finally:
         event.remove(connection, "before_cursor_execute", count)
-    assert len(statements) == 4
+    assert len(statements) == 7  # counts and amounts 4, suggestion list 3
 
 
 def test_access(client, db_session, business, url, headers_for):

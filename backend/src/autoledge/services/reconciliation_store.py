@@ -1,13 +1,17 @@
-"""The reconciliation engine, database half: locks, decisions and the
-"No invoice needed" mark. The rules themselves live in the pure half
-(services/reconciliation.py); this module loads its views and stores the
-results.
+"""The reconciliation engine, database half: locks, decisions, the
+"No invoice needed" mark, and the reads behind suggestions and candidates.
+The rules themselves live in the pure half (services/reconciliation.py);
+this module loads its views and stores the results.
 
 Locking: the invoice row, THEN the transaction row, `SELECT ... FOR UPDATE`,
 in every path that takes both (a different order could deadlock). Sums are
 read after the locks, so they include whatever a racing request committed
 first. invoices.amount_matched is recomputed from the confirmed matches,
 never incremented, and never trusted for the allocation check.
+
+Reads take no locks and run a fixed number of queries, whatever the amount
+of data. They use the stored amount_matched (kept equal to the confirmed sum
+by every decision); only the allocation check recomputes it.
 
 Functions flush but never commit: the caller commits, which releases the
 locks. Errors are ReconciliationError subclasses, which the routes turn into
@@ -17,9 +21,10 @@ locks. Errors are ReconciliationError subclasses, which the routes turn into
 import dataclasses
 import datetime as dt
 import uuid
+from collections.abc import Callable
 from decimal import Decimal
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import ColumnElement, Subquery, and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from autoledge.models import (
@@ -31,6 +36,11 @@ from autoledge.models import (
     Transaction,
 )
 from autoledge.services import reconciliation as engine
+from autoledge.services.reconciliation_queries import (
+    allocated,
+    confirmed_allocations,
+    unallocated,
+)
 
 CENT = Decimal("0.01")
 
@@ -110,25 +120,22 @@ def _confirmed_sum(db: Session, column, value: uuid.UUID) -> Decimal:
     )
 
 
-def invoice_view(db: Session, invoice: Invoice) -> engine.InvoiceView:
-    """`matched` is the sum of the confirmed matches, not the stored column."""
+def _invoice_view(
+    invoice: Invoice, counterparty_normalized: str, matched: Decimal
+) -> engine.InvoiceView:
     return engine.InvoiceView(
         id=invoice.id,
         direction=invoice.direction.value,
         currency=invoice.currency,
         total=invoice.total,
-        matched=_confirmed_sum(db, ReconciliationMatch.invoice_id, invoice.id),
+        matched=matched,
         issue_date=invoice.issue_date,
         due_date=invoice.due_date,
-        counterparty_normalized=db.scalar(
-            select(Counterparty.normalized_name).where(
-                Counterparty.id == invoice.counterparty_id
-            )
-        ),
+        counterparty_normalized=counterparty_normalized,
     )
 
 
-def transaction_view(db: Session, txn: Transaction) -> engine.TransactionView:
+def _transaction_view(txn: Transaction, allocated: Decimal) -> engine.TransactionView:
     return engine.TransactionView(
         id=txn.id,
         amount=txn.amount,
@@ -139,8 +146,24 @@ def transaction_view(db: Session, txn: Transaction) -> engine.TransactionView:
         marked=txn.no_invoice_marked_at is not None,
         merchant_name=txn.merchant_name,
         description=txn.description,
-        allocated=_confirmed_sum(db, ReconciliationMatch.transaction_id, txn.id),
+        allocated=allocated,
     )
+
+
+def invoice_view(db: Session, invoice: Invoice) -> engine.InvoiceView:
+    """`matched` is the sum of the confirmed matches, not the stored column."""
+    normalized = db.scalar(
+        select(Counterparty.normalized_name).where(
+            Counterparty.id == invoice.counterparty_id
+        )
+    )
+    matched = _confirmed_sum(db, ReconciliationMatch.invoice_id, invoice.id)
+    return _invoice_view(invoice, normalized, matched)
+
+
+def transaction_view(db: Session, txn: Transaction) -> engine.TransactionView:
+    allocated = _confirmed_sum(db, ReconciliationMatch.transaction_id, txn.id)
+    return _transaction_view(txn, allocated)
 
 
 def recompute_amount_matched(db: Session, invoice: Invoice) -> None:
@@ -303,3 +326,192 @@ def unmark_no_invoice(
     txn.no_invoice_marked_by = None
     db.flush()
     return txn
+
+
+# --- reads: suggestions and candidates ----------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class InvoiceRow:
+    invoice: Invoice
+    counterparty_name: str
+    view: engine.InvoiceView
+
+
+@dataclasses.dataclass(frozen=True)
+class TransactionRow:
+    txn: Transaction
+    view: engine.TransactionView
+
+
+def _invoice_rows(db: Session, *where: ColumnElement[bool]) -> list[InvoiceRow]:
+    rows = db.execute(
+        select(Invoice, Counterparty.name, Counterparty.normalized_name)
+        .join(Counterparty, Counterparty.id == Invoice.counterparty_id)
+        .where(*where)
+    ).all()
+    return [
+        InvoiceRow(
+            invoice, name, _invoice_view(invoice, normalized, invoice.amount_matched)
+        )
+        for invoice, name, normalized in rows
+    ]
+
+
+def _transaction_rows(
+    db: Session,
+    business_id: uuid.UUID,
+    where: Callable[[Subquery], ColumnElement[bool]],
+) -> list[TransactionRow]:
+    """`where(allocations)` filters; it gets the joined allocation subquery."""
+    allocations = confirmed_allocations(business_id)
+    rows = db.execute(
+        select(Transaction, allocated(allocations))
+        .outerjoin(allocations, allocations.c.transaction_id == Transaction.id)
+        .where(Transaction.business_id == business_id, where(allocations))
+    ).all()
+    return [TransactionRow(txn, _transaction_view(txn, amount)) for txn, amount in rows]
+
+
+def _open_invoice() -> ColumnElement[bool]:
+    return Invoice.total - Invoice.amount_matched > 0
+
+
+def _open_transaction(allocations: Subquery) -> ColumnElement[bool]:
+    """Live, posted, unmarked, with a currency and something left to
+    allocate: the transactions that can still be matched."""
+    return and_(
+        Transaction.removed_at.is_(None),
+        Transaction.pending.is_(False),
+        Transaction.no_invoice_marked_at.is_(None),
+        Transaction.currency.is_not(None),
+        unallocated(allocations) > 0,
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Suggestions:
+    items: list[engine.Suggestion]  # best first, as select_suggestions ranks
+    invoices: dict[uuid.UUID, InvoiceRow]
+    transactions: dict[uuid.UUID, TransactionRow]
+
+
+def suggestions(db: Session, business_id: uuid.UUID) -> Suggestions:
+    """The business's whole suggestion list, computed now. Three queries."""
+    invoices = _invoice_rows(db, Invoice.business_id == business_id, _open_invoice())
+    transactions = _transaction_rows(db, business_id, _open_transaction)
+    decided = set(
+        db.execute(
+            select(
+                ReconciliationMatch.invoice_id, ReconciliationMatch.transaction_id
+            ).where(ReconciliationMatch.business_id == business_id)
+        ).tuples()
+    )
+    items = engine.select_suggestions(
+        [row.view for row in invoices], [row.view for row in transactions], decided
+    )
+    return Suggestions(
+        items=items,
+        invoices={row.invoice.id: row for row in invoices},
+        transactions={row.txn.id: row for row in transactions},
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Candidate:
+    """The other side of a possible pair, as offered for a manual match."""
+
+    row: InvoiceRow | TransactionRow
+    score: engine.Score
+    closeness: int
+    suggested_amount: Decimal  # max_allocation; 0 for a decided pair
+    existing_match: ReconciliationMatch | None
+
+
+def _rank(
+    pairs: list[
+        tuple[
+            engine.InvoiceView,
+            engine.TransactionView,
+            InvoiceRow | TransactionRow,
+            ReconciliationMatch | None,
+        ]
+    ],
+) -> list[Candidate]:
+    """(invoice, transaction, the other side's row, the pair's decision):
+    eligible or decided pairs, best first, at most MAX_CANDIDATES."""
+    ranked = []
+    for invoice, txn, row, match in pairs:
+        if match is None and engine.eligibility_problem(invoice, txn) is not None:
+            continue
+        ranked.append(
+            Candidate(
+                row=row,
+                score=engine.score_pair(invoice, txn),
+                closeness=engine.closeness_days(invoice, txn),
+                suggested_amount=(
+                    engine.ZERO if match else engine.max_allocation(invoice, txn)
+                ),
+                existing_match=match,
+            )
+        )
+    ranked.sort(key=lambda c: (-c.score.points, c.closeness, str(c.row.view.id)))
+    return ranked[: engine.MAX_CANDIDATES]
+
+
+def _matches(db: Session, *where: ColumnElement[bool]) -> list[ReconciliationMatch]:
+    return list(db.scalars(select(ReconciliationMatch).where(*where)))
+
+
+def invoice_candidates(
+    db: Session, business_id: uuid.UUID, invoice_id: uuid.UUID
+) -> list[Candidate]:
+    """Transactions that could pay the invoice, and those already decided
+    about it. Three queries."""
+    found = _invoice_rows(
+        db, Invoice.id == invoice_id, Invoice.business_id == business_id
+    )
+    if not found:
+        raise NotFoundError("Invoice not found")
+    invoice = found[0]
+    matches = {
+        m.transaction_id: m
+        for m in _matches(db, ReconciliationMatch.invoice_id == invoice_id)
+    }
+    others = _transaction_rows(
+        db,
+        business_id,
+        lambda allocations: or_(
+            _open_transaction(allocations), Transaction.id.in_(list(matches))
+        ),
+    )
+    return _rank(
+        [(invoice.view, row.view, row, matches.get(row.txn.id)) for row in others]
+    )
+
+
+def transaction_candidates(
+    db: Session, business_id: uuid.UUID, txn_id: uuid.UUID
+) -> list[Candidate]:
+    """Invoices the transaction could pay, and those already decided about
+    it. Three queries. A removed transaction is not found."""
+    found = _transaction_rows(
+        db,
+        business_id,
+        lambda _: and_(Transaction.id == txn_id, Transaction.removed_at.is_(None)),
+    )
+    if not found:
+        raise NotFoundError("Transaction not found")
+    txn = found[0]
+    matches = {
+        m.invoice_id: m
+        for m in _matches(db, ReconciliationMatch.transaction_id == txn_id)
+    }
+    others = _invoice_rows(
+        db,
+        Invoice.business_id == business_id,
+        or_(_open_invoice(), Invoice.id.in_(list(matches))),
+    )
+    return _rank(
+        [(row.view, txn.view, row, matches.get(row.invoice.id)) for row in others]
+    )

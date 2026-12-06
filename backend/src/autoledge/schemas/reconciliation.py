@@ -5,7 +5,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from autoledge.models import MatchSource, MatchStatus
+from autoledge.models import InvoiceDirection, MatchSource, MatchStatus
 
 
 class CurrencyAmounts(BaseModel):
@@ -47,6 +47,8 @@ class TransactionCounts(BaseModel):
 class ReconciliationSummary(BaseModel):
     invoices: InvoiceCounts
     transactions: TransactionCounts
+    # The length of the suggestion list (GET .../reconciliation/suggestions).
+    open_suggestions: int
     # One entry per currency with an amount above 0, sorted by currency.
     amounts: list[CurrencyAmounts]
 
@@ -89,3 +91,84 @@ class MatchResponse(BaseModel):
     reasons: list[ReasonResponse] | None
     decided_by: uuid.UUID | None
     decided_at: dt.datetime
+
+
+# --- suggestions and candidates ------------------------------------------------
+
+
+class SuggestionInvoice(BaseModel):
+    id: uuid.UUID
+    invoice_number: str
+    counterparty_name: str
+    direction: InvoiceDirection
+    currency: str
+    total: Decimal
+    remaining: Decimal  # total - amount_matched
+    issue_date: dt.date
+    due_date: dt.date | None
+
+
+class SuggestionTransaction(BaseModel):
+    """amount keeps Plaid's sign: positive = money out, negative = in."""
+
+    id: uuid.UUID
+    date: dt.date
+    amount: Decimal
+    currency: str | None
+    description: str
+    merchant_name: str | None
+    remaining: Decimal  # abs(amount) - confirmed allocations, never below 0
+
+
+class SuggestionResponse(BaseModel):
+    invoice: SuggestionInvoice
+    transaction: SuggestionTransaction
+    amount: Decimal  # what confirming would allocate
+    score: int
+    reasons: list[ReasonResponse]
+
+
+class SuggestionPage(BaseModel):
+    items: list[SuggestionResponse]
+    # Pass back as ?cursor= for the next page; null = last page.
+    next_cursor: str | None
+
+
+class ExistingMatch(BaseModel):
+    """The decision already stored for the pair."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    status: MatchStatus
+    amount: Decimal | None
+
+
+class _Candidate(BaseModel):
+    score: int
+    reasons: list[ReasonResponse]
+    # What confirming would allocate by default; 0 for a decided pair.
+    suggested_amount: Decimal
+    existing_match: ExistingMatch | None
+
+
+class TransactionCandidate(_Candidate):
+    """A transaction that could pay the invoice."""
+
+    transaction: SuggestionTransaction
+
+
+class InvoiceCandidate(_Candidate):
+    """An invoice the transaction could pay."""
+
+    invoice: SuggestionInvoice
+
+
+class TransactionCandidateList(BaseModel):
+    # Best first, at most 50. Not limited to exact amounts or to suggestions.
+    items: list[TransactionCandidate]
+
+
+class InvoiceCandidateList(BaseModel):
+    # Best first, at most 50. Not limited to exact amounts or to suggestions.
+    items: list[InvoiceCandidate]

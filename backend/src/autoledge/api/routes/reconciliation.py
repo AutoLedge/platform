@@ -1,25 +1,37 @@
 """Reconciliation of one business's invoices and bank transactions. Any member.
 
-GET    /businesses/{business_id}/reconciliation/summary      counts and open amounts
-POST   /businesses/{business_id}/reconciliation/matches      confirm or reject a pair
-DELETE /businesses/{business_id}/reconciliation/matches/{id} unmatch (delete a decision)
-POST   /businesses/{business_id}/transactions/{id}/no-invoice   mark "No invoice needed"
-DELETE /businesses/{business_id}/transactions/{id}/no-invoice   clear the mark
+Under /businesses/{business_id}:
+
+GET    /reconciliation/summary              counts and open amounts
+GET    /reconciliation/suggestions          suggested pairs, best first
+GET    /invoices/{id}/candidates            transactions to match by hand
+GET    /transactions/{id}/candidates        invoices to match by hand
+POST   /reconciliation/matches              confirm or reject a pair
+DELETE /reconciliation/matches/{id}         unmatch (delete a decision)
+POST   /transactions/{id}/no-invoice        mark "No invoice needed"
+DELETE /transactions/{id}/no-invoice        clear the mark
 
 Payable invoices are paid by money out (Plaid amount > 0) and receivable
 invoices by money in (amount < 0). Only decisions are stored; everything else
-here is computed when asked.
+here is computed when asked. Suggestions are the whole list, recomputed on
+each request (three queries over the open invoices and transactions): fine
+for one small business.
 """
 
 import uuid
 from collections import defaultdict
 from decimal import Decimal
+from typing import Annotated
 
-from fastapi import HTTPException, Response, status
+from fastapi import HTTPException, Query, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from autoledge.api.deps import CurrentBusiness, CurrentUser, DbSession
+from autoledge.api.pagination import (
+    decode_suggestion_cursor,
+    encode_suggestion_cursor,
+)
 from autoledge.api.routers import business_router
 from autoledge.api.routes.transactions import transaction_response
 from autoledge.models import (
@@ -31,14 +43,25 @@ from autoledge.models import (
 )
 from autoledge.schemas.reconciliation import (
     CurrencyAmounts,
+    ExistingMatch,
+    InvoiceCandidate,
+    InvoiceCandidateList,
     InvoiceCounts,
     MatchCreate,
     MatchResponse,
+    ReasonResponse,
     ReconciliationSummary,
+    SuggestionInvoice,
+    SuggestionPage,
+    SuggestionResponse,
+    SuggestionTransaction,
+    TransactionCandidate,
+    TransactionCandidateList,
     TransactionCounts,
 )
 from autoledge.schemas.transaction import TransactionResponse
 from autoledge.services import reconciliation_store as store
+from autoledge.services.reconciliation import Score, suggestion_sort_key
 from autoledge.services.reconciliation_queries import (
     TransactionStatus,
     confirmed_allocations,
@@ -162,19 +185,150 @@ def _amounts(db: Session, business_id: uuid.UUID) -> list[CurrencyAmounts]:
 
 
 def build_summary(db: Session, business_id: uuid.UUID) -> ReconciliationSummary:
-    """Four queries, whatever the amount of data."""
+    """Seven queries, whatever the amount of data: four for the counts and
+    amounts, three for the suggestion list."""
     return ReconciliationSummary(
         invoices=_invoice_counts(db, business_id),
         transactions=_transaction_counts(db, business_id),
+        open_suggestions=len(store.suggestions(db, business_id).items),
         amounts=_amounts(db, business_id),
     )
 
 
 @router.get("/reconciliation/summary")
 def get_summary(ctx: CurrentBusiness, db: DbSession) -> ReconciliationSummary:
-    """Invoice and transaction counts by status, and the open amounts per
-    currency. Transaction counts cover live transactions only."""
+    """Invoice and transaction counts by status, the number of open
+    suggestions, and the open amounts per currency. Transaction counts cover
+    live transactions only."""
     return build_summary(db, ctx.business.id)
+
+
+# --- suggestions and candidates -----------------------------------------------
+
+
+def _invoice_out(row: store.InvoiceRow) -> SuggestionInvoice:
+    invoice = row.invoice
+    return SuggestionInvoice(
+        id=invoice.id,
+        invoice_number=invoice.invoice_number,
+        counterparty_name=row.counterparty_name,
+        direction=invoice.direction,
+        currency=invoice.currency,
+        total=invoice.total,
+        remaining=row.view.remaining,
+        issue_date=invoice.issue_date,
+        due_date=invoice.due_date,
+    )
+
+
+def _transaction_out(row: store.TransactionRow) -> SuggestionTransaction:
+    txn = row.txn
+    return SuggestionTransaction(
+        id=txn.id,
+        date=txn.date,
+        amount=txn.amount,
+        currency=txn.currency,
+        description=txn.description,
+        merchant_name=txn.merchant_name,
+        remaining=max(row.view.remaining, ZERO),
+    )
+
+
+def _reasons(score: Score) -> list[ReasonResponse]:
+    return [
+        ReasonResponse(code=r.code, points=r.points, detail=r.detail)
+        for r in score.reasons
+    ]
+
+
+def _existing(candidate: store.Candidate) -> ExistingMatch | None:
+    match = candidate.existing_match
+    return ExistingMatch.model_validate(match) if match else None
+
+
+@router.get("/reconciliation/suggestions")
+def list_suggestions(
+    ctx: CurrentBusiness,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    cursor: str | None = None,
+) -> SuggestionPage:
+    """Pairs worth confirming, best first: eligible, undecided, scoring at
+    least 70, each invoice and transaction at most once. Pass `next_cursor`
+    back as `cursor` for the next page; a cursor stays valid after decisions
+    (the page simply starts after its position)."""
+    after = decode_suggestion_cursor(cursor) if cursor else None
+    found = store.suggestions(db, ctx.business.id)
+    items = found.items
+    if after is not None:
+        items = [s for s in items if suggestion_sort_key(s) > after]
+    page = items[:limit]
+    return SuggestionPage(
+        items=[
+            SuggestionResponse(
+                invoice=_invoice_out(found.invoices[s.invoice_id]),
+                transaction=_transaction_out(found.transactions[s.transaction_id]),
+                amount=s.amount,
+                score=s.score.points,
+                reasons=_reasons(s.score),
+            )
+            for s in page
+        ],
+        next_cursor=(
+            encode_suggestion_cursor(suggestion_sort_key(page[-1]))
+            if len(items) > limit
+            else None
+        ),
+    )
+
+
+@router.get("/invoices/{invoice_id}/candidates")
+def list_invoice_candidates(
+    invoice_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession
+) -> TransactionCandidateList:
+    """Transactions that could pay this invoice, best first, at most 50:
+    every eligible one with something left, whatever its score, plus those
+    already decided about (so a rejection can be undone)."""
+    try:
+        candidates = store.invoice_candidates(db, ctx.business.id, invoice_id)
+    except store.ReconciliationError as exc:
+        raise _http_error(exc) from None
+    return TransactionCandidateList(
+        items=[
+            TransactionCandidate(
+                transaction=_transaction_out(c.row),
+                score=c.score.points,
+                reasons=_reasons(c.score),
+                suggested_amount=c.suggested_amount,
+                existing_match=_existing(c),
+            )
+            for c in candidates
+        ]
+    )
+
+
+@router.get("/transactions/{transaction_id}/candidates")
+def list_transaction_candidates(
+    transaction_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession
+) -> InvoiceCandidateList:
+    """Invoices this transaction could pay, best first, at most 50, on the
+    same rules. 404 for a removed transaction."""
+    try:
+        candidates = store.transaction_candidates(db, ctx.business.id, transaction_id)
+    except store.ReconciliationError as exc:
+        raise _http_error(exc) from None
+    return InvoiceCandidateList(
+        items=[
+            InvoiceCandidate(
+                invoice=_invoice_out(c.row),
+                score=c.score.points,
+                reasons=_reasons(c.score),
+                suggested_amount=c.suggested_amount,
+                existing_match=_existing(c),
+            )
+            for c in candidates
+        ]
+    )
 
 
 # --- decisions ----------------------------------------------------------------
