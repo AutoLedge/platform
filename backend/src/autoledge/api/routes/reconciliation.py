@@ -38,9 +38,11 @@ from autoledge.api.pagination import (
     encode_suggestion_cursor,
 )
 from autoledge.api.routers import business_router
-from autoledge.api.routes.transactions import transaction_response
+from autoledge.api.routes.transactions import (
+    transaction_responses,
+    transactions_query,
+)
 from autoledge.models import (
-    FinancialAccount,
     Invoice,
     InvoiceDirection,
     ReconciliationStatus,
@@ -426,8 +428,11 @@ def delete_match(match_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession) -> Re
 
 
 def _transaction(db: Session, txn: Transaction) -> TransactionResponse:
-    account = db.get_one(FinancialAccount, txn.account_id)
-    return transaction_response(txn, account.name, account.mask)
+    """The transaction as the transaction list shows it."""
+    row = db.execute(
+        transactions_query(txn.business_id).where(Transaction.id == txn.id)
+    ).one()
+    return transaction_responses(db, [row])[0]
 
 
 @router.post("/transactions/{transaction_id}/no-invoice")
