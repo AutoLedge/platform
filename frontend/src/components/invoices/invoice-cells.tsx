@@ -1,5 +1,5 @@
 // Cells of the invoices table (SPEC-N23 §2 → Cells). Every state pairs an icon with a word.
-import { Link, useLocation } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import {
   ArrowDownLeftIcon,
   ArrowUpRightIcon,
@@ -75,7 +75,14 @@ export function DueCell({ due, overdue }: { due: string | null; overdue: boolean
   );
 }
 
-export function StatusCell({ invoice }: { invoice: Invoice }) {
+/** `remaining` adds "$X left" to Partial (the table); the sheet's header leaves it out. */
+export function StatusCell({
+  invoice,
+  remaining = true,
+}: {
+  invoice: Pick<Invoice, "reconciliation_status" | "remaining" | "currency">;
+  remaining?: boolean;
+}) {
   switch (invoice.reconciliation_status) {
     case "unmatched":
       return (
@@ -96,9 +103,11 @@ export function StatusCell({ invoice }: { invoice: Invoice }) {
             <path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor" />
           </svg>
           <Badge className="rounded-xs bg-surface-hover text-foreground">Partial</Badge>
-          <span className="truncate text-xs text-muted-foreground">
-            {money(invoice.remaining, invoice.currency)} left
-          </span>
+          {remaining && (
+            <span className="truncate text-xs text-muted-foreground">
+              {money(invoice.remaining, invoice.currency)} left
+            </span>
+          )}
         </span>
       );
     case "matched":
@@ -127,8 +136,10 @@ export function FileCell({ invoice }: { invoice: Invoice }) {
   );
 }
 
-/** The row's ⋯ menu (SPEC-N23 §7). Its items are wired up in N23.3–N23.5. */
+/** The row's ⋯ menu (SPEC-N23 §7). File items arrive with N23.4, Delete with N23.5. */
 export function RowActions({ invoice }: { invoice: Invoice }) {
+  const navigate = useNavigate();
+  const { search } = useLocation();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -144,7 +155,7 @@ export function RowActions({ invoice }: { invoice: Invoice }) {
         <EllipsisIcon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuItem disabled>
+        <DropdownMenuItem onClick={() => navigate({ pathname: encodeURIComponent(invoice.id), search })}>
           Edit invoice
           <DropdownMenuShortcut>↵</DropdownMenuShortcut>
         </DropdownMenuItem>

@@ -1,6 +1,6 @@
 // Invoices filter row and status tabs (SPEC-N23 §2–§3). Every filter is a URL parameter.
-import { useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { useState } from "react";
+import { Link, useLocation } from "react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowDownLeftIcon, ArrowUpRightIcon, FileSpreadsheetIcon, PlusIcon } from "lucide-react";
 import { DateFilter, FilterButtonContent, StatusTabLinks, TableSearch } from "@/components/filters/filter-controls";
@@ -17,12 +17,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { INVOICE_DATE_PRESETS } from "@/lib/date-ranges";
 import { cn } from "@/lib/utils";
 import { counterpartiesQuery, type InvoiceFilters } from "@/queries/invoices";
 import { reconciliationSummaryQuery } from "@/queries/reconciliation";
 import { useCounterpartyName, useDebouncedValue } from "./invoice-hooks";
+import { NotYet } from "./not-yet";
 
 const PAGE = "invoices";
 
@@ -135,19 +135,10 @@ function DirectionFilter({ direction }: { direction: InvoiceFilters["direction"]
   );
 }
 
-// ── Create buttons (wired in N23.3 and N23.4) ──
-
-/** A disabled button with a tooltip saying why. The span takes focus and hover; a disabled button can't. */
-function NotYet({ children }: { children: ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span tabIndex={0} className="inline-flex rounded-md" />}>{children}</TooltipTrigger>
-      <TooltipContent side="bottom">Coming in the next step</TooltipContent>
-    </Tooltip>
-  );
-}
+// ── Create buttons ──
 
 export function ImportButton() {
+  // Excel import arrives with N23.4.
   return (
     <NotYet>
       <Button variant="outline" size="lg" disabled>
@@ -158,14 +149,15 @@ export function ImportButton() {
   );
 }
 
+/** Opens the new-invoice sheet over the list, keeping the list's filters. */
 export function NewInvoiceButton() {
+  const { search } = useLocation();
   return (
-    <NotYet>
-      <Button size="lg" disabled>
-        <PlusIcon data-icon="inline-start" />
-        New invoice
-      </Button>
-    </NotYet>
+    // Relative to the invoices route, so it works with or without a sheet already open.
+    <Button size="lg" render={<Link to={{ pathname: "new", search }} />} nativeButton={false}>
+      <PlusIcon data-icon="inline-start" />
+      New invoice
+    </Button>
   );
 }
 

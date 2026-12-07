@@ -1,0 +1,356 @@
+// The create / edit form inside the invoice sheet (SPEC-N23 §5, InvFormNew 1–3, InvFormEdit A–B).
+// The route actions save it; their expected refusals come back here as field messages.
+import { useEffect, useRef, useState } from "react";
+import { Form, Link, useActionData, useLocation, useNavigation } from "react-router";
+import { ArrowDownLeftIcon, ArrowUpRightIcon, CircleAlertIcon, LockIcon, Trash2Icon, WandSparklesIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import type { Schemas } from "@/lib/api";
+import { formatInvoiceMoney as money } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { CounterpartyField } from "./counterparty-field";
+import { DateField } from "./date-field";
+import { FormField } from "./form-field";
+import { fieldControlClass, selectClass } from "./form-styles";
+import {
+  CURRENCIES,
+  INVOICE_FORM_ID,
+  LIMITS,
+  emptyInvoiceValues,
+  sameValues,
+  suggestInvoiceNumber,
+  valuesFromInvoice,
+  type InvoiceActionData,
+  type InvoiceFormErrors,
+  type InvoiceFormValues,
+} from "./invoice-form-model";
+import { NotYet } from "./not-yet";
+
+type Invoice = Schemas["InvoiceDetail"];
+
+/** "$1,200.00 of $2,850.00 matched", what's left, and where the matching transaction is. */
+function PaymentSummary({ businessId, invoice }: { businessId: string; invoice: Invoice }) {
+  // A display ratio for the bar only; the amounts shown are the API's own strings.
+  const share = Math.min(100, Math.max(0, (Number(invoice.amount_matched) / Number(invoice.total)) * 100));
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-border bg-background px-3 py-2.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <p>
+          <span className="font-mono font-semibold">{money(invoice.amount_matched, invoice.currency)}</span>
+          <span className="text-muted-foreground"> of {money(invoice.total, invoice.currency)} matched</span>
+        </p>
+        <p className="shrink-0">
+          <span className="font-mono font-semibold">{money(invoice.remaining, invoice.currency)}</span>
+          <span className="text-muted-foreground"> left</span>
+        </p>
+      </div>
+      <div className="h-1 overflow-hidden rounded-full bg-surface-hover" aria-hidden="true">
+        <div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} />
+      </div>
+      <div className="flex justify-end">
+        <Button
+          variant="link"
+          size="sm"
+          className="h-auto px-0 underline"
+          // Transactions can't filter by invoice yet (N24), and its search covers only description and
+          // merchant, so search for the counterparty: the closest way to find the payment today.
+          render={<Link to={`/b/${businessId}/transactions?${new URLSearchParams({ q: invoice.counterparty_name })}`} />}
+          nativeButton={false}
+        >
+          View in Transactions
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function ErrorSummary({ count, message }: { count: number; message?: string }) {
+  return (
+    <div role="alert" className="flex items-start gap-2 rounded-md bg-negative-tint px-3 py-2.5 text-negative-foreground">
+      <CircleAlertIcon className="mt-0.5 size-4 flex-none" aria-hidden="true" />
+      <p>
+        <strong className="font-semibold">Nothing was saved.</strong>{" "}
+        {message ??
+          `Fix the ${count === 1 ? "thing" : `${count} things`} marked below and save again.`}
+      </p>
+    </div>
+  );
+}
+
+export function InvoiceForm({
+  businessId,
+  invoice,
+  onCancel,
+  onDirtyChange,
+}: {
+  businessId: string;
+  invoice?: Invoice;
+  onCancel: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
+  const { pathname, search } = useLocation();
+  const navigation = useNavigation();
+  const saving = navigation.state !== "idle" && navigation.formData !== undefined;
+  const actionData = useActionData() as InvoiceActionData | undefined;
+  const formRef = useRef<HTMLFormElement>(null);
+
+  const [initial] = useState<InvoiceFormValues>(() => (invoice ? valuesFromInvoice(invoice) : emptyInvoiceValues));
+  const [values, setValues] = useState(initial);
+  const set = <K extends keyof InvoiceFormValues>(name: K, value: InvoiceFormValues[K]) => {
+    setValues((current) => ({ ...current, [name]: value }));
+    setErrors((current) => (current[name] ? { ...current, [name]: undefined } : current));
+  };
+
+  // Each submit's errors show until their field is changed.
+  const [submitted, setSubmitted] = useState(actionData);
+  const [errors, setErrors] = useState<InvoiceFormErrors>(actionData?.errors ?? {});
+  if (actionData !== submitted) {
+    setSubmitted(actionData);
+    setErrors(actionData?.errors ?? {});
+  }
+
+  const dirty = !sameValues(values, initial);
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+
+  // After a refused submit, focus goes to the first field marked invalid.
+  useEffect(() => {
+    if (!actionData) return;
+    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-invalid] button:not(:disabled)')?.focus();
+  }, [actionData]);
+
+  const locked = Boolean(invoice && Number(invoice.amount_matched) > 0);
+  const party = values.direction === "receivable" ? "customer" : "vendor";
+  // New receivables only: an existing invoice already has its number.
+  const canSuggest = !invoice && values.direction === "receivable";
+  const currencies: string[] = CURRENCIES.includes(values.currency as (typeof CURRENCIES)[number])
+    ? [...CURRENCIES]
+    : [...CURRENCIES, values.currency];
+  const errorCount = Object.keys(actionData?.errors ?? {}).length;
+
+  return (
+    <Form
+      id={INVOICE_FORM_ID}
+      ref={formRef}
+      method="post"
+      action={`${pathname}${search}`}
+      replace
+      noValidate
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 pt-4 pb-5">
+        {(errorCount > 0 || actionData?.formError) && (
+          <ErrorSummary count={errorCount} message={errorCount ? undefined : actionData?.formError} />
+        )}
+        {invoice && locked && <PaymentSummary businessId={businessId} invoice={invoice} />}
+
+        <FormField
+          id="invoice-direction"
+          label="Direction"
+          labelFor={false}
+          locked={locked}
+          error={errors.direction}
+          helper={locked ? undefined : "Payable: a bill you pay. Receivable: an invoice you issue."}
+        >
+          {(control) => (
+            <div data-invalid={control["aria-invalid"]}>
+              <input type="hidden" name="direction" value={values.direction} />
+              <ToggleGroup
+                aria-labelledby="invoice-direction-label"
+                aria-describedby={control["aria-describedby"]}
+                value={[values.direction]}
+                onValueChange={(next: string[]) => {
+                  const direction = next[0];
+                  if (direction === "payable" || direction === "receivable") set("direction", direction);
+                }}
+                disabled={locked}
+                spacing={0.5}
+                className="w-full rounded-md bg-surface-hover p-0.5"
+              >
+                <ToggleGroupItem value="payable" className="flex-1 rounded-sm">
+                  <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
+                  Payable
+                </ToggleGroupItem>
+                <ToggleGroupItem value="receivable" className="flex-1 rounded-sm">
+                  <ArrowDownLeftIcon className="size-3.5" aria-hidden="true" />
+                  Receivable
+                </ToggleGroupItem>
+              </ToggleGroup>
+            </div>
+          )}
+        </FormField>
+
+        <FormField
+          id="invoice-counterparty"
+          label={party === "customer" ? "Customer" : "Vendor"}
+          error={errors.counterparty_name}
+          helper="The other party. Type a new name to add them."
+        >
+          {(control) => (
+            <CounterpartyField
+              businessId={businessId}
+              control={control}
+              party={party}
+              value={values.counterparty_name}
+              onChange={(value) => set("counterparty_name", value)}
+            />
+          )}
+        </FormField>
+
+        <FormField
+          id="invoice-number"
+          label="Invoice number"
+          error={errors.invoice_number}
+          helper={
+            canSuggest ? "Your own numbering. Suggest fills a date-based number you can change." : undefined
+          }
+        >
+          {(control) => (
+            <div className="relative">
+              <Input
+                {...control}
+                name="invoice_number"
+                value={values.invoice_number}
+                onChange={(event) => set("invoice_number", event.target.value)}
+                maxLength={LIMITS.invoice_number}
+                placeholder="INV-2026-0147"
+                autoComplete="off"
+                className={cn(fieldControlClass, "font-mono", canSuggest && "pr-24")}
+              />
+              {canSuggest && (
+                // Receivables only: a payable's number is the vendor's, printed on their bill.
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
+                  aria-label="Suggest an invoice number"
+                  onClick={() => set("invoice_number", suggestInvoiceNumber())}
+                >
+                  <WandSparklesIcon data-icon="inline-start" />
+                  Suggest
+                </Button>
+              )}
+            </div>
+          )}
+        </FormField>
+
+        <div className="grid grid-cols-2 gap-3">
+          <FormField id="invoice-issue-date" label="Issue date" error={errors.issue_date}>
+            {(control) => (
+              <DateField
+                control={control}
+                name="issue_date"
+                label="Issue date"
+                value={values.issue_date}
+                onChange={(value) => set("issue_date", value)}
+              />
+            )}
+          </FormField>
+          <FormField id="invoice-due-date" label="Due date" optional error={errors.due_date}>
+            {(control) => (
+              <DateField
+                control={control}
+                name="due_date"
+                label="Due date"
+                value={values.due_date}
+                onChange={(value) => set("due_date", value)}
+              />
+            )}
+          </FormField>
+        </div>
+
+        <div className="grid grid-cols-[140px_1fr] gap-3">
+          <FormField id="invoice-currency" label="Currency" locked={locked} error={errors.currency}>
+            {(control) => (
+              <>
+                {/* A disabled select isn't submitted: the locked value still goes with the form. */}
+                {locked && <input type="hidden" name="currency" value={values.currency} />}
+                <select
+                  {...control}
+                  name={locked ? undefined : "currency"}
+                  value={values.currency}
+                  onChange={(event) => set("currency", event.target.value)}
+                  disabled={locked}
+                  className={selectClass}
+                >
+                  {currencies.map((code) => (
+                    <option key={code} value={code}>
+                      {code}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+          </FormField>
+          <FormField
+            id="invoice-total"
+            label="Total"
+            error={errors.total}
+            helper={
+              locked && invoice
+                ? `Total can't be below the amount already matched (${money(invoice.amount_matched, invoice.currency)}).`
+                : undefined
+            }
+          >
+            {(control) => (
+              <Input
+                {...control}
+                name="total"
+                value={values.total}
+                onChange={(event) => set("total", event.target.value)}
+                inputMode="decimal"
+                placeholder="0.00"
+                autoComplete="off"
+                className={cn(fieldControlClass, "text-right font-mono tabular-nums")}
+              />
+            )}
+          </FormField>
+        </div>
+
+        {locked && (
+          <p className="-mt-1 flex items-start gap-1.5 text-xs/4 text-muted-foreground">
+            <LockIcon className="mt-px size-3.5 flex-none" aria-hidden="true" />
+            Direction and currency can't change once the invoice is matched. To change them, unmatch its
+            transaction first on the Transactions page.
+          </p>
+        )}
+
+        <FormField id="invoice-notes" label="Notes" optional error={errors.notes}>
+          {(control) => (
+            <Textarea
+              {...control}
+              name="notes"
+              value={values.notes}
+              onChange={(event) => set("notes", event.target.value)}
+              rows={3}
+              maxLength={LIMITS.notes}
+              className="min-h-16 resize-y aria-invalid:ring-1 aria-invalid:ring-destructive"
+            />
+          )}
+        </FormField>
+      </div>
+
+      <div className="flex items-center gap-2 border-t border-border bg-background px-5 py-3">
+        {invoice && (
+          // Delete arrives with N23.5.
+          <NotYet>
+            <Button type="button" variant="outline" size="lg" className="text-destructive" disabled>
+              <Trash2Icon data-icon="inline-start" />
+              Delete invoice
+            </Button>
+          </NotYet>
+        )}
+        <span className="flex-1" />
+        <Button type="button" variant="outline" size="lg" onClick={onCancel}>
+          Cancel
+        </Button>
+        {/* Once saved, the sheet is sliding out: no second submit. */}
+        <Button type="submit" size="lg" disabled={saving || actionData?.saved}>
+          {saving ? "Saving…" : invoice ? "Save changes" : "Save invoice"}
+        </Button>
+      </div>
+    </Form>
+  );
+}
