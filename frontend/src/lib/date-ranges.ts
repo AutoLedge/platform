@@ -10,6 +10,25 @@ export function toISODate(date: Date) {
   return `${y}-${m}-${d}`;
 }
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A real calendar date in YYYY-MM-DD form (2026-02-30 is not). */
+export function isISODate(value: string | null | undefined): value is string {
+  if (!value || !ISO_DATE.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** Whole calendar days from `due` ("2026-11-28") to `today`; 0 or less when not yet past due. */
+export function daysOverdue(due: string, today = new Date()) {
+  const dueDate = parseLocalDate(due);
+  const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  // Date.UTC on both sides so a daylight-saving change can't turn a day into 23 or 25 hours.
+  const utc = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.round((utc(todayDate) - utc(dueDate)) / 86_400_000);
+}
+
 export type DateRange = { from: string; to: string };
 
 export type DatePreset = { id: string; label: string; range: (today: Date) => DateRange };

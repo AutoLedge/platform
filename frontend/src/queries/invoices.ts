@@ -1,0 +1,132 @@
+import { infiniteQueryOptions, queryOptions, type QueryClient } from "@tanstack/react-query";
+import { apiFetch, type Schemas } from "@/lib/api";
+import { isISODate } from "@/lib/date-ranges";
+import { businessKeys } from "@/queries/businesses";
+import { reconciliationKeys } from "@/queries/reconciliation";
+import { transactionKeys } from "@/queries/transactions";
+
+/** Filters for GET …/invoices, named as the API names them. `status` is the tab (omitted = All). */
+export type InvoiceFilters = {
+  status?: Schemas["ReconciliationStatus"];
+  direction?: Schemas["InvoiceDirection"];
+  counterparty_id?: string;
+  q?: string;
+  from?: string; // YYYY-MM-DD, issue date, inclusive
+  to?: string; // YYYY-MM-DD, issue date, inclusive
+};
+
+const FILTER_NAMES = ["status", "direction", "counterparty_id", "q", "from", "to"] as const;
+const STATUSES: readonly string[] = ["unmatched", "partial", "matched"] satisfies Schemas["ReconciliationStatus"][];
+const DIRECTIONS: readonly string[] = ["payable", "receivable"] satisfies Schemas["InvoiceDirection"][];
+
+/** Drops empty values so `{}` and `{q: ""}` share one cache entry. */
+function normaliseFilters(filters: InvoiceFilters): InvoiceFilters {
+  const result: InvoiceFilters = {};
+  for (const name of FILTER_NAMES) {
+    const value = filters[name];
+    if (value) (result as Record<string, string>)[name] = value;
+  }
+  return result;
+}
+
+/** The filters the URL carries, keeping only values the API accepts. Everything else is ignored. */
+export function parseInvoiceFilters(params: URLSearchParams): InvoiceFilters {
+  const filters: InvoiceFilters = {};
+  const status = params.get("status");
+  const direction = params.get("direction");
+  const counterpartyId = params.get("counterparty_id");
+  const q = params.get("q")?.trim().slice(0, 100);
+  const from = params.get("from");
+  const to = params.get("to");
+
+  if (status && STATUSES.includes(status)) filters.status = status as InvoiceFilters["status"];
+  if (direction && DIRECTIONS.includes(direction)) filters.direction = direction as InvoiceFilters["direction"];
+  if (counterpartyId) filters.counterparty_id = counterpartyId;
+  if (q) filters.q = q;
+  if (isISODate(from)) filters.from = from;
+  if (isISODate(to)) filters.to = to;
+  return filters;
+}
+
+/** The URL query for these filters, in a stable order: "?status=unmatched&q=bell", or "" for none. */
+export function invoiceFiltersToSearch(filters: InvoiceFilters): string {
+  const normalised = normaliseFilters(filters);
+  const params = new URLSearchParams();
+  for (const name of FILTER_NAMES) {
+    const value = normalised[name];
+    if (value) params.set(name, value);
+  }
+  const search = params.toString();
+  return search ? `?${search}` : "";
+}
+
+export const invoiceKeys = {
+  all: (businessId: string) => [...businessKeys.detail(businessId), "invoices"] as const,
+  lists: (businessId: string) => [...invoiceKeys.all(businessId), "list"] as const,
+  list: (businessId: string, filters: InvoiceFilters) =>
+    [...invoiceKeys.lists(businessId), normaliseFilters(filters)] as const,
+  detail: (businessId: string, invoiceId: string) => [...invoiceKeys.all(businessId), "detail", invoiceId] as const,
+};
+
+export const counterpartyKeys = {
+  all: (businessId: string) => [...businessKeys.detail(businessId), "counterparties"] as const,
+  search: (businessId: string, q: string) => [...counterpartyKeys.all(businessId), q.trim()] as const,
+};
+
+const invoicesPath = (businessId: string) => `/businesses/${encodeURIComponent(businessId)}/invoices`;
+
+/** One page of invoices per fetch; "Load more" follows the API's keyset cursor. */
+export const invoicesQuery = (businessId: string, filters: InvoiceFilters) => {
+  const normalised = normaliseFilters(filters);
+  return infiniteQueryOptions({
+    queryKey: invoiceKeys.list(businessId, normalised),
+    queryFn: ({ signal, pageParam }) => {
+      const params = new URLSearchParams(invoiceFiltersToSearch(normalised));
+      if (pageParam) params.set("cursor", pageParam);
+      const search = params.toString();
+      return apiFetch<Schemas["InvoicePage"]>(`${invoicesPath(businessId)}${search ? `?${search}` : ""}`, {
+        signal,
+      });
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+  });
+};
+
+/** One invoice with its file's details. */
+export const invoiceQuery = (businessId: string, invoiceId: string) =>
+  queryOptions({
+    queryKey: invoiceKeys.detail(businessId, invoiceId),
+    queryFn: ({ signal }) =>
+      apiFetch<Schemas["InvoiceDetail"]>(`${invoicesPath(businessId)}/${encodeURIComponent(invoiceId)}`, {
+        signal,
+      }),
+  });
+
+/** Counterparties whose name contains `q` (all of them, up to 20, when `q` is empty). */
+export const counterpartiesQuery = (businessId: string, q: string) =>
+  queryOptions({
+    queryKey: counterpartyKeys.search(businessId, q),
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ limit: "20" });
+      if (q.trim()) params.set("q", q.trim());
+      return apiFetch<Schemas["CounterpartyResponse"][]>(
+        `/businesses/${encodeURIComponent(businessId)}/counterparties?${params}`,
+        { signal },
+      );
+    },
+  });
+
+/**
+ * After any invoice write (create, edit, delete, file upload or removal): everything that write can
+ * change. Invoices (list and detail), transactions (their reconciliation), the summary's counts and
+ * amounts, and counterparties (a new name creates one).
+ */
+export async function invalidateInvoiceData(client: QueryClient, businessId: string): Promise<void> {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: invoiceKeys.all(businessId) }),
+    client.invalidateQueries({ queryKey: transactionKeys.all(businessId) }),
+    client.invalidateQueries({ queryKey: reconciliationKeys.summary(businessId) }),
+    client.invalidateQueries({ queryKey: counterpartyKeys.all(businessId) }),
+  ]);
+}

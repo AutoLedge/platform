@@ -26,14 +26,25 @@ export function formatDateTime(value: string) {
 }
 
 /**
+ * The business's own currency. The API has no business currency yet; Transactions assumes CAD too.
+ */
+export const BUSINESS_CURRENCY = 'CAD'
+
+/**
  * Formats an API decimal string for display only (never for arithmetic). With a currency
  * it's "$1,234.50"; without one, just "1,234.50". `unsigned` drops the sign.
+ * With `businessCurrency`, other currencies say which dollar they are: "US$45.00", "€12.00".
  */
-export function formatMoney(value: string, currency: string | null, { unsigned = false } = {}) {
+export function formatMoney(
+  value: string,
+  currency: string | null,
+  { unsigned = false, businessCurrency }: { unsigned?: boolean; businessCurrency?: string } = {},
+) {
   const amount = Number(unsigned ? value.replace(/^[-+]/, '') : value)
   if (currency) {
+    const currencyDisplay = businessCurrency && currency !== businessCurrency ? 'symbol' : 'narrowSymbol'
     try {
-      return new Intl.NumberFormat('en-CA', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).format(amount)
+      return new Intl.NumberFormat('en-CA', { style: 'currency', currency, currencyDisplay }).format(amount)
     } catch {
       // Not a code Intl knows: fall through and show the code beside the number.
       return `${new Intl.NumberFormat('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)} ${currency}`

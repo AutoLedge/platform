@@ -173,7 +173,9 @@ export interface paths {
         /**
          * Sync Item
          * @description Pull this connection's new, changed and removed transactions from Plaid
-         *     now. Any member can refresh
+         *     now. Any member can refresh. `needs_attention` counts the confirmed
+         *     reconciliation matches this sync made untrue (`new`) and all of them now
+         *     (`total`); null if it couldn't be computed.
          */
         post: operations["sync_item_businesses__business_id__plaid_items__item_id__sync_post"];
         delete?: never;
@@ -235,8 +237,9 @@ export interface paths {
          * @description The business's live transactions, newest first (date, then id).
          *
          *     `from` / `to` are inclusive dates; `q` is a case-insensitive substring of
-         *     the description or merchant name. Pass `next_cursor` back as `cursor` for
-         *     the next page.
+         *     the description or merchant name; `reconciliation` is a reconciliation
+         *     status, or `pending`. Pass `next_cursor` back as `cursor` for the next
+         *     page.
          */
         get: operations["list_transactions_businesses__business_id__transactions_get"];
         put?: never;
@@ -262,6 +265,315 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/invoices/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Parse Invoice File
+         * @description The invoice fields in the file, and warnings for anything to fix.
+         *
+         *     Writes nothing: the person reviews the fields, then saves the invoice and
+         *     uploads the file again with it.
+         */
+        post: operations["parse_invoice_file_businesses__business_id__invoices_parse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invoices
+         * @description The business's invoices, newest issue date first (then id).
+         *
+         *     `q` is a case-insensitive substring of the invoice number or the
+         *     counterparty name; `from` / `to` are inclusive issue dates. Pass
+         *     `next_cursor` back as `cursor` for the next page.
+         */
+        get: operations["list_invoices_businesses__business_id__invoices_get"];
+        put?: never;
+        /**
+         * Create Invoice
+         * @description Record an invoice. The counterparty is found by name (ignoring case,
+         *     accents, punctuation and legal forms) or created.
+         */
+        post: operations["create_invoice_businesses__business_id__invoices_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/invoices/{invoice_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Invoice */
+        get: operations["get_invoice_businesses__business_id__invoices__invoice_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Invoice
+         * @description Delete the invoice, its file and its rejected matches. Refused while
+         *     it has a confirmed match. The counterparty stays.
+         */
+        delete: operations["delete_invoice_businesses__business_id__invoices__invoice_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Invoice
+         * @description Change the fields sent. due_date and notes can be cleared with null.
+         *     With a confirmed match, total can't go below amount_matched and direction
+         *     and currency can't change.
+         */
+        patch: operations["update_invoice_businesses__business_id__invoices__invoice_id__patch"];
+        trace?: never;
+    };
+    "/businesses/{business_id}/invoices/{invoice_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Invoice File
+         * @description A link that serves the file for 60 seconds, made on each request.
+         */
+        get: operations["download_invoice_file_businesses__business_id__invoices__invoice_id__file_get"];
+        put?: never;
+        /**
+         * Upload Invoice File
+         * @description Attach the workbook to the invoice, replacing any earlier file. The
+         *     type is checked by content; the name sent is kept for display only.
+         */
+        post: operations["upload_invoice_file_businesses__business_id__invoices__invoice_id__file_post"];
+        /**
+         * Delete Invoice File
+         * @description Remove the file; the invoice stays.
+         */
+        delete: operations["delete_invoice_file_businesses__business_id__invoices__invoice_id__file_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/counterparties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Counterparties
+         * @description The business's counterparties by name. `q` matches anywhere in the name,
+         *     ignoring case, accents, punctuation and legal forms ("Ltd", "Inc").
+         */
+        get: operations["list_counterparties_businesses__business_id__counterparties_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/reconciliation/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Summary
+         * @description Invoice and transaction counts by status, the number of open
+         *     suggestions and of matches needing attention, and the open amounts per
+         *     currency. Transaction counts cover live transactions only.
+         */
+        get: operations["get_summary_businesses__business_id__reconciliation_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/reconciliation/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Suggestions
+         * @description Pairs worth confirming, best first: eligible, undecided, scoring at
+         *     least 70, each invoice and transaction at most once. Pass `next_cursor`
+         *     back as `cursor` for the next page; a cursor stays valid after decisions
+         *     (the page simply starts after its position).
+         */
+        get: operations["list_suggestions_businesses__business_id__reconciliation_suggestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/invoices/{invoice_id}/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invoice Candidates
+         * @description Transactions that could pay this invoice, best first, at most 50:
+         *     every eligible one with something left, whatever its score, plus those
+         *     already decided about (so a rejection can be undone).
+         */
+        get: operations["list_invoice_candidates_businesses__business_id__invoices__invoice_id__candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/transactions/{transaction_id}/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Transaction Candidates
+         * @description Invoices this transaction could pay, best first, at most 50, on the
+         *     same rules. 404 for a removed transaction.
+         */
+        get: operations["list_transaction_candidates_businesses__business_id__transactions__transaction_id__candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/reconciliation/needs-attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Needs Attention
+         * @description Confirmed matches whose transaction the bank removed or changed since,
+         *     newest decision first, each with its reasons. Only as fresh as the last
+         *     sync. Unmatch one to clear it.
+         */
+        get: operations["list_needs_attention_businesses__business_id__reconciliation_needs_attention_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/reconciliation/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Match
+         * @description Confirm or reject a pair. A confirmation allocates `amount` of the
+         *     transaction to the invoice (by default as much as both have left) and
+         *     updates the invoice's amount_matched.
+         */
+        post: operations["create_match_businesses__business_id__reconciliation_matches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/reconciliation/matches/{match_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Match
+         * @description Unmatch: delete the decision, confirmed or rejected. Works for a match
+         *     whose transaction the bank removed.
+         */
+        delete: operations["delete_match_businesses__business_id__reconciliation_matches__match_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/transactions/{transaction_id}/no-invoice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark No Invoice
+         * @description Mark a posted transaction as never having an invoice (a bank fee, a
+         *     transfer). Refused while it has a confirmed match. Marking twice is fine.
+         */
+        post: operations["mark_no_invoice_businesses__business_id__transactions__transaction_id__no_invoice_post"];
+        /**
+         * Unmark No Invoice
+         * @description Clear the mark, so the transaction can be matched again. Clearing an
+         *     unmarked transaction is fine.
+         */
+        delete: operations["unmark_no_invoice_businesses__business_id__transactions__transaction_id__no_invoice_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -298,6 +610,22 @@ export interface components {
             /** Inactive Since */
             inactive_since: string | null;
         };
+        /** Body_parse_invoice_file_businesses__business_id__invoices_parse_post */
+        Body_parse_invoice_file_businesses__business_id__invoices_parse_post: {
+            /**
+             * File
+             * @description An Invoice Template v1 .xlsx
+             */
+            file: string;
+        };
+        /** Body_upload_invoice_file_businesses__business_id__invoices__invoice_id__file_post */
+        Body_upload_invoice_file_businesses__business_id__invoices__invoice_id__file_post: {
+            /**
+             * File
+             * @description Any .xlsx workbook, 5 MB at most
+             */
+            file: string;
+        };
         /**
          * BusinessCreate
          * @description Body of POST /businesses. The creator becomes the owner: the owner is
@@ -331,6 +659,47 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** CounterpartyResponse */
+        CounterpartyResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * CurrencyAmounts
+         * @description What is still open in one currency. Money keeps the columns' exact
+         *     Decimal, like every other money field.
+         */
+        CurrencyAmounts: {
+            /** Currency */
+            currency: string;
+            /** Payables Outstanding */
+            payables_outstanding: string;
+            /** Receivables Outstanding */
+            receivables_outstanding: string;
+            /** Unmatched Money Out */
+            unmatched_money_out: string;
+            /** Unmatched Money In */
+            unmatched_money_in: string;
+        };
+        /**
+         * ExistingMatch
+         * @description The decision already stored for the pair.
+         */
+        ExistingMatch: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            status: components["schemas"]["MatchStatus"];
+            /** Amount */
+            amount: string | null;
+        };
         /** ForecastErrorDetail */
         ForecastErrorDetail: {
             /** Code */
@@ -360,6 +729,262 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * InvoiceCandidate
+         * @description An invoice the transaction could pay.
+         */
+        InvoiceCandidate: {
+            /** Score */
+            score: number;
+            /** Reasons */
+            reasons: components["schemas"]["ReasonResponse"][];
+            /** Suggested Amount */
+            suggested_amount: string;
+            existing_match: components["schemas"]["ExistingMatch"] | null;
+            invoice: components["schemas"]["SuggestionInvoice"];
+        };
+        /** InvoiceCandidateList */
+        InvoiceCandidateList: {
+            /** Items */
+            items: components["schemas"]["InvoiceCandidate"][];
+        };
+        /** InvoiceCounts */
+        InvoiceCounts: {
+            /** Total */
+            total: number;
+            /** Unmatched */
+            unmatched: number;
+            /** Partial */
+            partial: number;
+            /** Matched */
+            matched: number;
+            /** Overdue */
+            overdue: number;
+            /** Payable */
+            payable: number;
+            /** Receivable */
+            receivable: number;
+        };
+        /** InvoiceCreate */
+        InvoiceCreate: {
+            /** Counterparty Name */
+            counterparty_name: string;
+            direction: components["schemas"]["InvoiceDirection"];
+            /** Invoice Number */
+            invoice_number: string;
+            /**
+             * Issue Date
+             * Format: date
+             */
+            issue_date: string;
+            /** Due Date */
+            due_date?: string | null;
+            /** Currency */
+            currency: string;
+            /** Total */
+            total: number | string;
+            /** Notes */
+            notes?: string | null;
+        };
+        /** InvoiceDetail */
+        InvoiceDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Counterparty Id
+             * Format: uuid
+             */
+            counterparty_id: string;
+            /** Counterparty Name */
+            counterparty_name: string;
+            direction: components["schemas"]["InvoiceDirection"];
+            /** Invoice Number */
+            invoice_number: string;
+            /**
+             * Issue Date
+             * Format: date
+             */
+            issue_date: string;
+            /** Due Date */
+            due_date: string | null;
+            /** Currency */
+            currency: string;
+            /** Total */
+            total: string;
+            /** Amount Matched */
+            amount_matched: string;
+            /** Remaining */
+            remaining: string;
+            reconciliation_status: components["schemas"]["ReconciliationStatus"];
+            /** Overdue */
+            overdue: boolean;
+            /** Notes */
+            notes: string | null;
+            /** Has File */
+            has_file: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            file: components["schemas"]["InvoiceFileInfo"] | null;
+        };
+        /**
+         * InvoiceDirection
+         * @enum {string}
+         */
+        InvoiceDirection: "payable" | "receivable";
+        /**
+         * InvoiceFileDownload
+         * @description A short-lived link to the file. The URL is a credential: never stored.
+         */
+        InvoiceFileDownload: {
+            /** Url */
+            url: string;
+            /** Filename */
+            filename: string;
+            /** Expires In */
+            expires_in: number;
+        };
+        /**
+         * InvoiceFileInfo
+         * @description The invoice's stored file. Never its storage path.
+         */
+        InvoiceFileInfo: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Filename */
+            filename: string;
+            /** Content Type */
+            content_type: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Uploaded At
+             * Format: date-time
+             */
+            uploaded_at: string;
+        };
+        /** InvoicePage */
+        InvoicePage: {
+            /** Items */
+            items: components["schemas"]["InvoiceResponse"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
+         * InvoiceParseFields
+         * @description The invoice as read from the file. Any field can be null: the person
+         *     fills it in on the review form.
+         */
+        InvoiceParseFields: {
+            direction: components["schemas"]["InvoiceDirection"] | null;
+            /** Invoice Number */
+            invoice_number: string | null;
+            /** Issue Date */
+            issue_date: string | null;
+            /** Due Date */
+            due_date: string | null;
+            /** Currency */
+            currency: string | null;
+            /** Total */
+            total: string | null;
+            /** Counterparty Name */
+            counterparty_name: string | null;
+            /** Notes */
+            notes: string | null;
+        };
+        /** InvoiceParseResponse */
+        InvoiceParseResponse: {
+            /** Template Version */
+            template_version: string;
+            fields: components["schemas"]["InvoiceParseFields"];
+            /** Warnings */
+            warnings: components["schemas"]["ParseWarningResponse"][];
+        };
+        /** InvoiceResponse */
+        InvoiceResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Counterparty Id
+             * Format: uuid
+             */
+            counterparty_id: string;
+            /** Counterparty Name */
+            counterparty_name: string;
+            direction: components["schemas"]["InvoiceDirection"];
+            /** Invoice Number */
+            invoice_number: string;
+            /**
+             * Issue Date
+             * Format: date
+             */
+            issue_date: string;
+            /** Due Date */
+            due_date: string | null;
+            /** Currency */
+            currency: string;
+            /** Total */
+            total: string;
+            /** Amount Matched */
+            amount_matched: string;
+            /** Remaining */
+            remaining: string;
+            reconciliation_status: components["schemas"]["ReconciliationStatus"];
+            /** Overdue */
+            overdue: boolean;
+            /** Notes */
+            notes: string | null;
+            /** Has File */
+            has_file: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * InvoiceUpdate
+         * @description Only the fields sent are changed (model_fields_set). due_date and notes
+         *     may be sent as null to clear them; the other fields can't be null.
+         */
+        InvoiceUpdate: {
+            /** Counterparty Name */
+            counterparty_name?: string | null;
+            direction?: components["schemas"]["InvoiceDirection"] | null;
+            /** Invoice Number */
+            invoice_number?: string | null;
+            /** Issue Date */
+            issue_date?: string | null;
+            /** Due Date */
+            due_date?: string | null;
+            /** Currency */
+            currency?: string | null;
+            /** Total */
+            total?: number | string | null;
+            /** Notes */
+            notes?: string | null;
+        };
+        /**
          * LinkTokenResponse
          * @description A Plaid Link token for the frontend to open Link with. Short-lived.
          */
@@ -373,10 +998,176 @@ export interface components {
             expiration: string;
         };
         /**
+         * MatchCreate
+         * @description A member's decision about one pair. Whatever `source` says, the server
+         *     computes the score and reasons itself.
+         */
+        MatchCreate: {
+            /**
+             * Invoice Id
+             * Format: uuid
+             */
+            invoice_id: string;
+            /**
+             * Transaction Id
+             * Format: uuid
+             */
+            transaction_id: string;
+            decision: components["schemas"]["MatchStatus"];
+            /** Amount */
+            amount?: number | string | null;
+            /** @default manual */
+            source: components["schemas"]["MatchSource"];
+        };
+        /** MatchResponse */
+        MatchResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Invoice Id
+             * Format: uuid
+             */
+            invoice_id: string;
+            /**
+             * Transaction Id
+             * Format: uuid
+             */
+            transaction_id: string;
+            /** Amount */
+            amount: string | null;
+            status: components["schemas"]["MatchStatus"];
+            source: components["schemas"]["MatchSource"];
+            /** Score */
+            score: number | null;
+            /** Reasons */
+            reasons: components["schemas"]["ReasonResponse"][] | null;
+            /** Decided By */
+            decided_by: string | null;
+            /**
+             * Decided At
+             * Format: date-time
+             */
+            decided_at: string;
+        };
+        /**
+         * MatchSource
+         * @enum {string}
+         */
+        MatchSource: "suggested" | "manual";
+        /**
+         * MatchStatus
+         * @enum {string}
+         */
+        MatchStatus: "confirmed" | "rejected";
+        /**
          * MembershipRole
          * @enum {string}
          */
         MembershipRole: "owner" | "member";
+        /** NeedsAttentionInvoice */
+        NeedsAttentionInvoice: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Invoice Number */
+            invoice_number: string;
+            /** Counterparty Name */
+            counterparty_name: string;
+            direction: components["schemas"]["InvoiceDirection"];
+            /** Currency */
+            currency: string;
+            /** Total */
+            total: string;
+        };
+        /**
+         * NeedsAttentionItem
+         * @description A confirmed match that stopped being true. The fix is to unmatch it
+         *     (DELETE .../reconciliation/matches/{match_id}).
+         */
+        NeedsAttentionItem: {
+            /**
+             * Match Id
+             * Format: uuid
+             */
+            match_id: string;
+            /** Amount */
+            amount: string;
+            /**
+             * Decided At
+             * Format: date-time
+             */
+            decided_at: string;
+            /** Reasons */
+            reasons: ("transaction_removed" | "amount_changed" | "currency_changed" | "direction_changed" | "now_pending")[];
+            invoice: components["schemas"]["NeedsAttentionInvoice"];
+            transaction: components["schemas"]["NeedsAttentionTransaction"];
+        };
+        /** NeedsAttentionList */
+        NeedsAttentionList: {
+            /** Items */
+            items: components["schemas"]["NeedsAttentionItem"][];
+            /** Total */
+            total: number;
+        };
+        /**
+         * NeedsAttentionNotice
+         * @description Reconciliation matches needing attention (GET .../reconciliation/
+         *     needs-attention) after a sync: `new` were flagged by this sync, `total`
+         *     are flagged now.
+         */
+        NeedsAttentionNotice: {
+            /** New */
+            new: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * NeedsAttentionTransaction
+         * @description As the bank has it now. amount keeps Plaid's sign: positive = out.
+         */
+        NeedsAttentionTransaction: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount */
+            amount: string;
+            /** Currency */
+            currency: string | null;
+            /** Description */
+            description: string;
+            /** Merchant Name */
+            merchant_name: string | null;
+            /** Pending */
+            pending: boolean;
+            /** Removed At */
+            removed_at: string | null;
+        };
+        /**
+         * ParseWarningResponse
+         * @description Something in the file a person should check or fix before saving.
+         */
+        ParseWarningResponse: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Field */
+            field: string | null;
+            /** Row */
+            row: number | null;
+        };
         /**
          * PlaidItemCreate
          * @description Body of POST …/plaid/items, from Plaid Link's onSuccess.
@@ -438,6 +1229,109 @@ export interface components {
             /** Full Name */
             full_name: string | null;
         };
+        /** ReasonResponse */
+        ReasonResponse: {
+            /** Code */
+            code: string;
+            /** Points */
+            points: number;
+            /** Detail */
+            detail: string;
+        };
+        /**
+         * ReconciliationFilter
+         * @description ?reconciliation= on the transaction list: a TransactionStatus, or
+         *     `pending` (whose status is null).
+         * @enum {string}
+         */
+        ReconciliationFilter: "unmatched" | "partial" | "matched" | "no_invoice_needed" | "pending";
+        /**
+         * ReconciliationStatus
+         * @description The values of invoices.reconciliation_status (a generated column).
+         * @enum {string}
+         */
+        ReconciliationStatus: "unmatched" | "partial" | "matched";
+        /** ReconciliationSummary */
+        ReconciliationSummary: {
+            invoices: components["schemas"]["InvoiceCounts"];
+            transactions: components["schemas"]["TransactionCounts"];
+            /** Open Suggestions */
+            open_suggestions: number;
+            /** Needs Attention */
+            needs_attention: number;
+            /** Amounts */
+            amounts: components["schemas"]["CurrencyAmounts"][];
+        };
+        /** SuggestionInvoice */
+        SuggestionInvoice: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Invoice Number */
+            invoice_number: string;
+            /** Counterparty Name */
+            counterparty_name: string;
+            direction: components["schemas"]["InvoiceDirection"];
+            /** Currency */
+            currency: string;
+            /** Total */
+            total: string;
+            /** Remaining */
+            remaining: string;
+            /**
+             * Issue Date
+             * Format: date
+             */
+            issue_date: string;
+            /** Due Date */
+            due_date: string | null;
+        };
+        /** SuggestionPage */
+        SuggestionPage: {
+            /** Items */
+            items: components["schemas"]["SuggestionResponse"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** SuggestionResponse */
+        SuggestionResponse: {
+            invoice: components["schemas"]["SuggestionInvoice"];
+            transaction: components["schemas"]["SuggestionTransaction"];
+            /** Amount */
+            amount: string;
+            /** Score */
+            score: number;
+            /** Reasons */
+            reasons: components["schemas"]["ReasonResponse"][];
+        };
+        /**
+         * SuggestionTransaction
+         * @description amount keeps Plaid's sign: positive = money out, negative = in.
+         */
+        SuggestionTransaction: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount */
+            amount: string;
+            /** Currency */
+            currency: string | null;
+            /** Description */
+            description: string;
+            /** Merchant Name */
+            merchant_name: string | null;
+            /** Remaining */
+            remaining: string;
+        };
         /**
          * SyncResponse
          * @description Result of a manual sync: Plaid's change counts and the connection after it.
@@ -450,6 +1344,64 @@ export interface components {
             /** Removed */
             removed: number;
             item: components["schemas"]["PlaidItemResponse"];
+            needs_attention?: components["schemas"]["NeedsAttentionNotice"] | null;
+        };
+        /**
+         * TransactionCandidate
+         * @description A transaction that could pay the invoice.
+         */
+        TransactionCandidate: {
+            /** Score */
+            score: number;
+            /** Reasons */
+            reasons: components["schemas"]["ReasonResponse"][];
+            /** Suggested Amount */
+            suggested_amount: string;
+            existing_match: components["schemas"]["ExistingMatch"] | null;
+            transaction: components["schemas"]["SuggestionTransaction"];
+        };
+        /** TransactionCandidateList */
+        TransactionCandidateList: {
+            /** Items */
+            items: components["schemas"]["TransactionCandidate"][];
+        };
+        /**
+         * TransactionCounts
+         * @description Live transactions only, by derived reconciliation status.
+         */
+        TransactionCounts: {
+            /** Unmatched */
+            unmatched: number;
+            /** Partial */
+            partial: number;
+            /** Matched */
+            matched: number;
+            /** No Invoice Needed */
+            no_invoice_needed: number;
+            /** Pending */
+            pending: number;
+        };
+        /**
+         * TransactionInvoice
+         * @description An invoice this transaction pays, through one confirmed match.
+         */
+        TransactionInvoice: {
+            /**
+             * Match Id
+             * Format: uuid
+             */
+            match_id: string;
+            /**
+             * Invoice Id
+             * Format: uuid
+             */
+            invoice_id: string;
+            /** Invoice Number */
+            invoice_number: string;
+            /** Counterparty Name */
+            counterparty_name: string;
+            /** Amount */
+            amount: string;
         };
         /** TransactionPage */
         TransactionPage: {
@@ -495,7 +1447,21 @@ export interface components {
             merchant_name: string | null;
             /** Category */
             category: string | null;
+            reconciliation_status: components["schemas"]["TransactionStatus"] | null;
+            /** Matched Amount */
+            matched_amount: string;
+            /** Invoices */
+            invoices: components["schemas"]["TransactionInvoice"][];
+            /** No Invoice Marked At */
+            no_invoice_marked_at: string | null;
         };
+        /**
+         * TransactionStatus
+         * @description A transaction's reconciliation status. Derived, never stored; null
+         *     while the transaction is pending.
+         * @enum {string}
+         */
+        TransactionStatus: "unmatched" | "partial" | "matched" | "no_invoice_needed";
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -920,6 +1886,7 @@ export interface operations {
                 to?: string | null;
                 account_id?: string | null;
                 pending?: boolean | null;
+                reconciliation?: components["schemas"]["ReconciliationFilter"] | null;
                 q?: string | null;
                 limit?: number;
                 cursor?: string | null;
@@ -999,6 +1966,636 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ForecastErrorResponse"];
+                };
+            };
+        };
+    };
+    parse_invoice_file_businesses__business_id__invoices_parse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_parse_invoice_file_businesses__business_id__invoices_parse_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceParseResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_invoices_businesses__business_id__invoices_get: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ReconciliationStatus"] | null;
+                direction?: components["schemas"]["InvoiceDirection"] | null;
+                counterparty_id?: string | null;
+                q?: string | null;
+                from?: string | null;
+                to?: string | null;
+                overdue?: boolean | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoicePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_invoice_businesses__business_id__invoices_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvoiceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_invoice_businesses__business_id__invoices__invoice_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_invoice_businesses__business_id__invoices__invoice_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_invoice_businesses__business_id__invoices__invoice_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvoiceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_invoice_file_businesses__business_id__invoices__invoice_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceFileDownload"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_invoice_file_businesses__business_id__invoices__invoice_id__file_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_invoice_file_businesses__business_id__invoices__invoice_id__file_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceFileInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_invoice_file_businesses__business_id__invoices__invoice_id__file_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_counterparties_businesses__business_id__counterparties_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CounterpartyResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_summary_businesses__business_id__reconciliation_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconciliationSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_suggestions_businesses__business_id__reconciliation_suggestions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_invoice_candidates_businesses__business_id__invoices__invoice_id__candidates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionCandidateList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_transaction_candidates_businesses__business_id__transactions__transaction_id__candidates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transaction_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceCandidateList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_needs_attention_businesses__business_id__reconciliation_needs_attention_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NeedsAttentionList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_match_businesses__business_id__reconciliation_matches_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatchCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_match_businesses__business_id__reconciliation_matches__match_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                match_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_no_invoice_businesses__business_id__transactions__transaction_id__no_invoice_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transaction_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unmark_no_invoice_businesses__business_id__transactions__transaction_id__no_invoice_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transaction_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
