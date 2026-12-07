@@ -14,9 +14,11 @@ DELETE /businesses/{business_id}/invoices/{id}/file   delete the file
 Static paths such as /invoices/parse are registered before
 /invoices/{invoice_id}, so an id route can never shadow them.
 
-"Matched" means amount_matched > 0 here (matching itself arrives with N21):
-a matched invoice can't be deleted, its total can't go below the matched
-amount, and its direction and currency are locked.
+amount_matched is the sum of the invoice's confirmed matches (the
+reconciliation service keeps it so), so amount_matched > 0 here means "has a
+confirmed match". Such an invoice can't be deleted, its total can't go below
+the matched amount, and its direction and currency are locked. Rejected
+matches lock nothing, and are deleted with the invoice.
 
 A file lives in Storage at {business_id}/{invoice_id}/{file_id}: ids only,
 never the person's file name. The object is uploaded before its row is
@@ -32,9 +34,8 @@ import uuid
 from typing import Annotated
 
 from fastapi import File, HTTPException, Query, Response, UploadFile, status
-from sqlalchemy import Select, and_, not_, or_, select, tuple_
+from sqlalchemy import Select, not_, or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.sql import func
 
 from autoledge.api.deps import CurrentBusiness, CurrentUser, DbSession, Storage
 from autoledge.api.pagination import decode_cursor, encode_cursor, like_pattern
@@ -65,6 +66,8 @@ from autoledge.services.invoice_parser import (
     parse_invoice,
     validate_xlsx,
 )
+from autoledge.services.invoices import new_invoice
+from autoledge.services.reconciliation_queries import overdue as is_overdue
 from autoledge.services.storage import XLSX_CONTENT_TYPE, StorageServiceError
 
 logger = logging.getLogger(__name__)
@@ -127,21 +130,11 @@ def parse_invoice_file(
 # --- invoices ----------------------------------------------------------------
 
 
-def _overdue():
-    """Due before today (the database's current_date, UTC on Supabase) and
-    not fully matched. False when there is no due date."""
-    return and_(
-        Invoice.due_date.is_not(None),
-        Invoice.due_date < func.current_date(),
-        Invoice.reconciliation_status != ReconciliationStatus.MATCHED,
-    )
-
-
 def _invoices(business_id: uuid.UUID) -> Select:
     """One row per invoice of the business: the invoice, its counterparty's
     name, the overdue flag and its file (or None). No per-row queries."""
     return (
-        select(Invoice, Counterparty.name, _overdue(), InvoiceFile)
+        select(Invoice, Counterparty.name, is_overdue(), InvoiceFile)
         .join(Counterparty, Counterparty.id == Invoice.counterparty_id)
         .outerjoin(InvoiceFile, InvoiceFile.invoice_id == Invoice.id)
         .where(Invoice.business_id == business_id)
@@ -242,15 +235,7 @@ def create_invoice(
 ) -> InvoiceDetail:
     """Record an invoice. The counterparty is found by name (ignoring case,
     accents, punctuation and legal forms) or created."""
-    counterparty = counterparties.get_or_create(
-        db, ctx.business.id, body.counterparty_name
-    )
-    invoice = Invoice(
-        **body.model_dump(exclude={"counterparty_name"}),
-        business_id=ctx.business.id,
-        counterparty_id=counterparty.id,
-        created_by=user.id,
-    )
+    invoice = new_invoice(db, ctx.business.id, user.id, body)
     _save(db, invoice)
     db.commit()
     return _detail(db, ctx.business.id, invoice.id)
@@ -302,7 +287,7 @@ def list_invoices(
     if date_to:
         query = query.where(Invoice.issue_date <= date_to)
     if overdue is not None:
-        query = query.where(_overdue() if overdue else not_(_overdue()))
+        query = query.where(is_overdue() if overdue else not_(is_overdue()))
     if cursor:
         cursor_date, cursor_id = decode_cursor(cursor)
         query = query.where(
@@ -332,7 +317,9 @@ def get_invoice(
 def update_invoice(
     invoice_id: uuid.UUID, body: InvoiceUpdate, ctx: CurrentBusiness, db: DbSession
 ) -> InvoiceDetail:
-    """Change the fields sent. due_date and notes can be cleared with null."""
+    """Change the fields sent. due_date and notes can be cleared with null.
+    With a confirmed match, total can't go below amount_matched and direction
+    and currency can't change."""
     invoice = get_invoice_for_update(db, ctx.business.id, invoice_id)
     changes = {name: getattr(body, name) for name in body.model_fields_set}
 
@@ -374,7 +361,8 @@ def update_invoice(
 def delete_invoice(
     invoice_id: uuid.UUID, ctx: CurrentBusiness, db: DbSession, storage: Storage
 ) -> Response:
-    """Delete the invoice and its file. The counterparty stays."""
+    """Delete the invoice, its file and its rejected matches. Refused while
+    it has a confirmed match. The counterparty stays."""
     invoice = get_invoice_for_update(db, ctx.business.id, invoice_id)
     if invoice.amount_matched > 0:
         raise HTTPException(

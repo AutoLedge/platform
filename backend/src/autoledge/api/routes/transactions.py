@@ -5,22 +5,135 @@ GET /businesses/{business_id}/transactions   member: live transactions, newest
 
 Only live rows: every query filters removed_at IS NULL (soft-deleted rows stay
 in the table for reconciliation history, never in this list).
+
+Each row carries its reconciliation status, matched amount and the invoices it
+pays (confirmed matches only). A page costs two queries whatever its size: the
+rows, then the invoices of the whole page.
 """
 
 import datetime as dt
 import uuid
+from collections import defaultdict
+from collections.abc import Sequence
 from typing import Annotated
 
 from fastapi import HTTPException, Query, status
-from sqlalchemy import or_, select, tuple_
+from sqlalchemy import Row, Select, or_, select, tuple_
+from sqlalchemy.orm import Session
 
 from autoledge.api.deps import CurrentBusiness, DbSession
 from autoledge.api.pagination import decode_cursor, encode_cursor, like_pattern
 from autoledge.api.routers import business_router
-from autoledge.models import FinancialAccount, Transaction
-from autoledge.schemas.transaction import TransactionPage, TransactionResponse
+from autoledge.models import (
+    Counterparty,
+    FinancialAccount,
+    Invoice,
+    MatchStatus,
+    ReconciliationMatch,
+    Transaction,
+)
+from autoledge.schemas.transaction import (
+    ReconciliationFilter,
+    TransactionInvoice,
+    TransactionPage,
+    TransactionResponse,
+)
+from autoledge.services.reconciliation_queries import (
+    allocated,
+    confirmed_allocations,
+    transaction_status,
+)
 
 router = business_router(tags=["transactions"])
+
+
+def transactions_query(business_id: uuid.UUID) -> Select:
+    """The business's live transactions as rows of (Transaction, account
+    name, account mask, reconciliation status, matched amount), for
+    transaction_responses. Add filters and order to it."""
+    allocations = confirmed_allocations(business_id)
+    return (
+        select(
+            Transaction,
+            FinancialAccount.name,
+            FinancialAccount.mask,
+            transaction_status(allocations).label("reconciliation_status"),
+            allocated(allocations).label("matched_amount"),
+        )
+        .join(FinancialAccount, FinancialAccount.id == Transaction.account_id)
+        .outerjoin(allocations, allocations.c.transaction_id == Transaction.id)
+        .where(
+            Transaction.business_id == business_id,
+            Transaction.removed_at.is_(None),
+        )
+    )
+
+
+def _invoices_by_transaction(
+    db: Session, transaction_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[TransactionInvoice]]:
+    """The invoices each transaction pays (confirmed matches), in one query."""
+    by_transaction: dict[uuid.UUID, list[TransactionInvoice]] = defaultdict(list)
+    if not transaction_ids:
+        return by_transaction
+    rows = db.execute(
+        select(
+            ReconciliationMatch.transaction_id,
+            ReconciliationMatch.id,
+            ReconciliationMatch.invoice_id,
+            Invoice.invoice_number,
+            Counterparty.name,
+            ReconciliationMatch.amount,
+        )
+        .join(Invoice, Invoice.id == ReconciliationMatch.invoice_id)
+        .join(Counterparty, Counterparty.id == Invoice.counterparty_id)
+        .where(
+            ReconciliationMatch.transaction_id.in_(transaction_ids),
+            ReconciliationMatch.status == MatchStatus.CONFIRMED,
+        )
+        .order_by(ReconciliationMatch.decided_at, ReconciliationMatch.id)
+    ).all()
+    for txn_id, match_id, invoice_id, number, name, amount in rows:
+        by_transaction[txn_id].append(
+            TransactionInvoice(
+                match_id=match_id,
+                invoice_id=invoice_id,
+                invoice_number=number,
+                counterparty_name=name,
+                amount=amount,
+            )
+        )
+    return by_transaction
+
+
+def transaction_responses(
+    db: Session, rows: Sequence[Row]
+) -> list[TransactionResponse]:
+    """Responses for rows of transactions_query, with one more query for the
+    invoices they pay."""
+    invoices = _invoices_by_transaction(db, [row[0].id for row in rows])
+    responses = []
+    for txn, account_name, account_mask, status_, matched_amount in rows:
+        responses.append(
+            TransactionResponse(
+                id=txn.id,
+                account_id=txn.account_id,
+                account_name=account_name,
+                account_mask=account_mask,
+                amount=txn.amount,
+                currency=txn.currency,
+                date=txn.date,
+                pending=txn.pending,
+                description=txn.description,
+                merchant_name=txn.merchant_name,
+                category=txn.category,
+                reconciliation_status=status_,
+                matched_amount=matched_amount,
+                invoices=invoices.get(txn.id, []),
+                no_invoice_marked_at=txn.no_invoice_marked_at,
+            )
+        )
+    return responses
 
 
 @router.get("/transactions")
@@ -31,6 +144,7 @@ def list_transactions(
     date_to: Annotated[dt.date | None, Query(alias="to")] = None,
     account_id: uuid.UUID | None = None,
     pending: bool | None = None,
+    reconciliation: ReconciliationFilter | None = None,
     q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
@@ -38,8 +152,9 @@ def list_transactions(
     """The business's live transactions, newest first (date, then id).
 
     `from` / `to` are inclusive dates; `q` is a case-insensitive substring of
-    the description or merchant name. Pass `next_cursor` back as `cursor` for
-    the next page.
+    the description or merchant name; `reconciliation` is a reconciliation
+    status, or `pending`. Pass `next_cursor` back as `cursor` for the next
+    page.
     """
     if date_from and date_to and date_from > date_to:
         raise HTTPException(
@@ -47,14 +162,7 @@ def list_transactions(
             detail="'from' must be on or before 'to'",
         )
 
-    query = (
-        select(Transaction, FinancialAccount.name, FinancialAccount.mask)
-        .join(FinancialAccount, FinancialAccount.id == Transaction.account_id)
-        .where(
-            Transaction.business_id == ctx.business.id,
-            Transaction.removed_at.is_(None),
-        )
-    )
+    query = transactions_query(ctx.business.id)
     if date_from:
         query = query.where(Transaction.date >= date_from)
     if date_to:
@@ -63,6 +171,12 @@ def list_transactions(
         query = query.where(Transaction.account_id == account_id)
     if pending is not None:
         query = query.where(Transaction.pending.is_(pending))
+    if reconciliation == ReconciliationFilter.PENDING:
+        query = query.where(Transaction.pending.is_(True))
+    elif reconciliation is not None:
+        query = query.where(
+            query.selected_columns.reconciliation_status == reconciliation.value
+        )
     if q:
         pattern = like_pattern(q)
         query = query.where(
@@ -83,22 +197,7 @@ def list_transactions(
     more = len(rows) > limit
     rows = rows[:limit]
 
-    items = [
-        TransactionResponse(
-            id=txn.id,
-            account_id=txn.account_id,
-            account_name=account_name,
-            account_mask=account_mask,
-            amount=txn.amount,
-            currency=txn.currency,
-            date=txn.date,
-            pending=txn.pending,
-            description=txn.description,
-            merchant_name=txn.merchant_name,
-            category=txn.category,
-        )
-        for txn, account_name, account_mask in rows
-    ]
+    items = transaction_responses(db, rows)
     last = rows[-1][0] if more else None
     return TransactionPage(
         items=items,

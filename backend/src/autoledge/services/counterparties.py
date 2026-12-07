@@ -5,8 +5,6 @@ normalized_name is what duplicate detection compares, so "Acme Supplies Ltd.",
 kept as first typed: a later spelling never renames it.
 """
 
-import re
-import unicodedata
 import uuid
 
 from sqlalchemy import select
@@ -14,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from autoledge.models import Counterparty
+from autoledge.services.names import name_words
 
 # Removed from the end of a name, repeatedly ("Acme Holdings Co Ltd" -> "acme
 # holdings"), but never the last word left ("Company Ltd" -> "company").
@@ -22,16 +21,11 @@ LEGAL_FORMS = frozenset(
     "gmbh ulc ltee sa srl".split()
 )
 
-# Anything but a letter, digit or space (\w also matches "_", so it's listed).
-_NOT_WORD = re.compile(r"[^\w\s]|_")
-
 
 def normalize_name(name: str) -> str:
     """The comparison form of a counterparty name: accents dropped, case-folded,
     "&" as "and", punctuation as spaces, trailing legal forms removed."""
-    decomposed = unicodedata.normalize("NFKD", name)
-    text = "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
-    words = _NOT_WORD.sub(" ", text.replace("&", " and ")).split()
+    words = name_words(name)
     while len(words) > 1 and words[-1] in LEGAL_FORMS:
         words.pop()
     return " ".join(words)

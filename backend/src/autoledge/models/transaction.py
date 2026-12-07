@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Text,
+    UniqueConstraint,
     Uuid,
     func,
 )
@@ -74,7 +75,8 @@ class Transaction(TimestampMixin, Base):
     # Set when Plaid reports the transaction in `removed` (a pending one that
     # posted under a new id, or a bank correction). Rows are never deleted by
     # sync, so reconciliation matches that point here stay explainable; a
-    # removed transaction that was matched becomes a discrepancy instead.
+    # removed transaction that has a confirmed match is listed as needing
+    # attention (computed on read) until a member unmatches it.
     # Null = live. EVERY query for current data must filter removed_at IS NULL.
     # If Plaid later re-adds the same plaid_transaction_id, sync clears it.
     removed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
@@ -94,6 +96,18 @@ class Transaction(TimestampMixin, Base):
     # forecasts, and to group recurring costs for forecasting.
     category: Mapped[str | None] = mapped_column(Text)
 
+    # "No invoice needed" (bank fees, payroll, transfers): set by a member,
+    # never by sync (plaid_sync.UPSERT_COLUMNS leaves them alone). A marked
+    # transaction can't be matched, and one with a confirmed match can't be
+    # marked. Both null = not marked.
+    no_invoice_marked_at: Mapped[dt.datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    # SET NULL: deleting a user never deletes a business's records.
+    no_invoice_marked_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("profiles.id", ondelete="SET NULL"),
+    )
+
     account: Mapped["FinancialAccount"] = relationship(back_populates="transactions")
 
     __table_args__ = (
@@ -107,6 +121,10 @@ class Transaction(TimestampMixin, Base):
             ondelete="CASCADE",
             name="transactions_account_id_business_id_fkey",
         ),
+        # (id, business_id) is already unique because id is; declared so
+        # reconciliation_matches can reference both columns and the database
+        # can check that a match's transaction belongs to the same business.
+        UniqueConstraint("id", "business_id", name="transactions_id_business_id_key"),
         # "This business's transactions in a date range": dashboards, matching
         # windows, forecast history.
         Index("transactions_business_id_date_idx", "business_id", "date"),

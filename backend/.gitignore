@@ -33,6 +33,9 @@ htmlcov/
 !.env.example
 !.env.*.example
 
+# Workbooks written by `uv run seed-invoices`
+seed_output/
+
 # Logs and local databases
 *.log
 *.sqlite3

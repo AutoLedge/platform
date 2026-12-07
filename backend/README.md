@@ -11,6 +11,7 @@ Python API for the platform, managed with [uv](https://docs.astral.sh/uv/). The 
 - [API structure and auth](#api-structure-and-auth)
 - [Plaid (Sandbox)](#plaid-sandbox)
 - [Invoices and invoice files](#invoices-and-invoice-files)
+- [Reconciliation](#reconciliation)
 - [Code quality](#code-quality)
 - [Testing](#testing)
 - [Database migrations](#database-migrations)
@@ -160,9 +161,9 @@ Routes return `src/autoledge/schemas/` models, never SQLAlchemy models. Request 
 | POST | `/businesses/{business_id}/plaid/link-token` | owner | A Plaid Link token (`link_token`, `expiration`) for CA and US institutions with 180 days of history. 403 for members, 502 if Plaid fails |
 | POST | `/businesses/{business_id}/plaid/items` | owner | **201** and the new connection with its accounts. Body: `{"public_token": "...", "institution_id": "..."}` from Link's `onSuccess` (`institution_id` optional). 400 expired or invalid public token, 403 for members, 409 bank already connected, 502 if Plaid fails. A failure after the exchange removes the item at Plaid again. Then runs the connection's first transaction sync; the connection is kept (still 201) even if that sync fails |
 | GET | `/businesses/{business_id}/plaid/items` | business | The business's connections, newest first, each with `status` (`ok` / `needs_attention`) and its accounts |
-| POST | `/businesses/{business_id}/plaid/items/{item_id}/sync` | business | Syncs one connection's transactions now (Refresh). **200** with Plaid's `added` / `modified` / `removed` counts and the connection. 404 unknown connection or another business's, 409 a sync is already running / the connection needs to be reconnected / connection from another Plaid environment, 502 if Plaid fails (nothing changes) |
+| POST | `/businesses/{business_id}/plaid/items/{item_id}/sync` | business | Syncs one connection's transactions now (Refresh). **200** with Plaid's `added` / `modified` / `removed` counts, the connection, and `needs_attention`: `{"new", "total"}` confirmed matches needing attention (new = flagged by this sync), or `null` if that count failed (the sync still happened). 404 unknown connection or another business's, 409 a sync is already running / the connection needs to be reconnected / connection from another Plaid environment, 502 if Plaid fails (nothing changes) |
 | GET | `/businesses/{business_id}/accounts` | business | Every account of the business, including inactive ones from removed connections (`connected: false`). Connected accounts first, then by name |
-| GET | `/businesses/{business_id}/transactions` | business | The business's live transactions (removed ones excluded), newest first (`date`, then `id`). Query: `from` / `to` (inclusive dates; 422 if `from` is after `to`), `account_id`, `pending`, `q` (case-insensitive text in the description or merchant name; `%` and `_` are literal), `limit` (1–200, default 50), `cursor`. Returns `{"items": [...], "next_cursor": ...}`: pass `next_cursor` back as `cursor` for the next page; `null` means the last page (400 for an invalid cursor). `amount` keeps Plaid's sign: **positive = money out** of the account, negative = money in |
+| GET | `/businesses/{business_id}/transactions` | business | The business's live transactions (removed ones excluded), newest first (`date`, then `id`). Query: `from` / `to` (inclusive dates; 422 if `from` is after `to`), `account_id`, `pending`, `q` (case-insensitive text in the description or merchant name; `%` and `_` are literal), `limit` (1–200, default 50), `cursor`. Returns `{"items": [...], "next_cursor": ...}`: pass `next_cursor` back as `cursor` for the next page; `null` means the last page (400 for an invalid cursor). `amount` keeps Plaid's sign: **positive = money out** of the account, negative = money in. Each item also has `reconciliation_status` (`unmatched` / `partial` / `matched` / `no_invoice_needed`, `null` while pending), `matched_amount`, `invoices` (its confirmed matches: `match_id`, `invoice_id`, `invoice_number`, `counterparty_name`, `amount`) and `no_invoice_marked_at`. Query `reconciliation` filters by one of those statuses or `pending` |
 | DELETE | `/businesses/{business_id}/plaid/items/{item_id}` | owner | **204**. Removes the connection at Plaid and here; its accounts and transactions stay, marked inactive. 403 for members, 404 unknown connection or another business's, 409 connection from another Plaid environment, 502 if Plaid fails (nothing changes) |
 | POST | `/businesses/{business_id}/invoices/parse` | business | Reads an Invoice Template v1 workbook (multipart field `file`) and returns `{"template_version", "fields", "warnings"}`. **Saves nothing.** `fields` holds `direction`, `invoice_number`, `issue_date`, `due_date`, `currency`, `total`, `counterparty_name`, `notes`, each possibly `null`; line items are read to check the total but not returned. 413 over 5 MB, 422 not an acceptable workbook or not the template. See [Invoices and invoice files](#invoices-and-invoice-files) |
 | GET | `/businesses/{business_id}/counterparties` | business | Counterparty autocomplete, by name. Query: `q` (1–100 characters; matched ignoring case, accents, punctuation and trailing legal forms such as *Ltd*), `limit` (1–50, default 20). Returns `[{"id", "name"}]` |
@@ -174,6 +175,15 @@ Routes return `src/autoledge/schemas/` models, never SQLAlchemy models. Request 
 | POST | `/businesses/{business_id}/invoices/{invoice_id}/file` | business | **201** and the file info. Multipart field `file`: any `.xlsx` workbook (not only the template), checked by content. Replaces an existing file. 413 over 5 MB, 422 not an acceptable workbook, 502 Storage unavailable |
 | GET | `/businesses/{business_id}/invoices/{invoice_id}/file` | business | `{"url", "filename", "expires_in": 60}`: a signed download link valid for 60 seconds, made on each request. 404 no file, 502 Storage unavailable |
 | DELETE | `/businesses/{business_id}/invoices/{invoice_id}/file` | business | **204**. Removes the file; the invoice stays. 404 no file |
+| GET | `/businesses/{business_id}/reconciliation/summary` | business | Invoice counts (`total`, `unmatched`, `partial`, `matched`, `overdue`, `payable`, `receivable`), live transaction counts by reconciliation status and `pending`, `open_suggestions`, `needs_attention`, and per currency `payables_outstanding`, `receivables_outstanding`, `unmatched_money_out`, `unmatched_money_in`. See [Reconciliation](#reconciliation) |
+| GET | `/businesses/{business_id}/reconciliation/suggestions` | business | Suggested invoice and transaction pairs, best first: `{"items": [{"invoice", "transaction", "amount", "score", "reasons"}], "next_cursor"}`. Query: `limit` (1–100, default 25), `cursor` (400 if invalid). Each invoice and transaction appears at most once |
+| GET | `/businesses/{business_id}/invoices/{invoice_id}/candidates` | business | Up to 50 transactions this invoice could be matched to by hand, best first, whatever their score, plus those already decided about: `{"items": [{"transaction", "score", "reasons", "suggested_amount", "existing_match"}]}`. 404 unknown invoice or another business's |
+| GET | `/businesses/{business_id}/transactions/{transaction_id}/candidates` | business | The same from the transaction's side (`invoice` instead of `transaction`). 404 unknown, removed or another business's transaction |
+| POST | `/businesses/{business_id}/reconciliation/matches` | business | **201** and the decision. Body: `invoice_id`, `transaction_id`, `decision` (`confirmed` / `rejected`), `amount` (confirmed only; default: as much as both have left; above 0, at most 2 decimals), `source` (`suggested` / `manual`). The server computes `score` and `reasons`. 404 unknown invoice or transaction, 422 not matchable (pending, removed, no currency, other currency, wrong direction) or a bad amount, 409 marked *No invoice needed*, the pair already has a decision, or the amount is more than what is left on either side |
+| DELETE | `/businesses/{business_id}/reconciliation/matches/{match_id}` | business | **204**. Unmatch: deletes a decision (confirmed or rejected) and recomputes the invoice's matched amount. Works when the bank removed the transaction. 404 unknown match or another business's |
+| POST | `/businesses/{business_id}/transactions/{transaction_id}/no-invoice` | business | **200** and the transaction. Marks it *No invoice needed* (idempotent). 404 unknown, removed or another business's, 422 pending, 409 it has a confirmed match |
+| DELETE | `/businesses/{business_id}/transactions/{transaction_id}/no-invoice` | business | **200** and the transaction. Clears the mark (idempotent). 404 unknown, removed or another business's |
+| GET | `/businesses/{business_id}/reconciliation/needs-attention` | business | Confirmed matches whose transaction the bank removed or changed since: `{"items": [{"match_id", "amount", "decided_at", "reasons", "invoice", "transaction"}], "total"}`, newest decision first |
 
 ## Plaid (Sandbox)
 
@@ -190,7 +200,7 @@ Bank connections go through [Plaid](https://plaid.com/docs/). All Plaid calls li
 
 ## Invoices and invoice files
 
-Invoices are recorded by hand or read from **Invoice Template v1** (`AL-INV-1`). Any member of a business can do everything here. "Matched" means `amount_matched > 0` until matching arrives (N21): a matched invoice can't be deleted, its total can't go below the matched amount, and its direction and currency are locked.
+Invoices are recorded by hand or read from **Invoice Template v1** (`AL-INV-1`). Any member of a business can do everything here. An invoice with a confirmed match (see [Reconciliation](#reconciliation)) can't be deleted, its total can't go below the matched amount, and its direction and currency are locked. Rejected matches don't count.
 
 ### Importing from the template
 
@@ -234,6 +244,33 @@ Everything a person can fix is a **warning** instead: `{"code", "message", "fiel
 - **A leftover object** is one whose row is already gone because deleting it from Storage failed. The request still succeeds, and the warning `Leftover invoice file object: invoice …, file …` is logged with ids only. Such an object is never served (no row points to it) and can be removed from the bucket by hand.
 
 **The secret key.** Create it in the Supabase dashboard under **Project Settings → API Keys → Secret keys** (`sb_secret_…`; a legacy `service_role` key also works) and put it in `SUPABASE_SECRET_KEY` in `.env.development` or the production environment. It bypasses row-level security, so it stays on the backend: **never a `VITE_` variable**, never in the frontend, and only `src/autoledge/services/storage.py` sends it, only to Storage.
+
+## Reconciliation
+
+AutoLedge suggests which bank transaction paid which invoice; a member confirms or rejects. Any member of a business can do everything here. The rules live in `src/autoledge/services/reconciliation.py` (pure, no database) and the database half in `services/reconciliation_store.py`.
+
+- **Sign rule.** A **payable** invoice is paid by money out (Plaid `amount > 0`), a **receivable** invoice by money in (`amount < 0`). An amount of 0 fits neither.
+- **What can be matched.** Same business and same currency; the sign fits the direction; the transaction is posted (not pending), live (not removed), has a currency and isn't marked *No invoice needed*.
+- **Allocation.** A confirmed match allocates an amount of the transaction to the invoice; one transaction can pay several invoices and several transactions one invoice. What is confirmed never exceeds the invoice's `total` nor the transaction's `abs(amount)`. Each decision locks the invoice row and then the transaction row (`FOR UPDATE`, always in that order) and checks against the confirmed sums read after the locks, so two racing requests can't over-allocate. `invoices.amount_matched` is then recomputed as the sum of the invoice's confirmed matches, never incremented. A short-paid invoice (a bank fee, say) stays `partial`: there is no write-off.
+- **Suggestions are computed when asked, never stored.** Only decisions (`confirmed`, `rejected`) are stored, so a suggestion can't go stale and a rejection keeps the pair out of the list. Scoring, out of 100: 60 when the amounts left on both sides are exactly equal; 25 when the transaction date is between the issue date and 14 days after the due date (45 days after issue when there's no due date), or 10 when it is up to 7 days before or 14 days after that window; 15 when every word of the counterparty's name is in the merchant name or description, or 7 when some are. A pair is suggested from 70 points; each invoice and transaction appears once, the best pairs taken first and ties going to the transaction closest to the due date. The whole list is recomputed on each request (three queries): fine at one small business's scale. Candidate lists (for matching by hand) aren't limited by score.
+- **No invoice needed.** A posted transaction that never has an invoice (a bank fee, a transfer) can be marked; it then can't be matched. Marking is refused while it has a confirmed match; the mark can be cleared.
+- **Needs attention.** A confirmed match whose transaction changed after it was confirmed: `transaction_removed`, `amount_changed` (now less than what is allocated to it), `currency_changed`, `direction_changed` or `now_pending`. It is computed when asked, never stored, so it is only as fresh as the last Refresh (webhooks, N16, would make it timely). The manual sync reports how many matches it newly flagged. The only fix is to unmatch (`DELETE …/reconciliation/matches/{id}`) and match again.
+- **The summary's amounts** leave out pending, marked and currency-less transactions: they can't be matched, so they aren't open.
+
+### Seed invoices (development only)
+
+To try reconciliation with the Sandbox's `user_small_business` data, which has invented merchants and no invoices:
+
+```powershell
+uv run seed-invoices <business_id>            # create
+uv run seed-invoices <business_id> --remove   # delete them again
+```
+
+- **It writes to the database `.env.development` points at: the shared dev database.** It refuses to run unless `ENVIRONMENT` is `development`, and refuses a business id that doesn't exist.
+- From the business's posted, live transactions with a currency it creates up to 12 payable and 6 receivable invoices with the exact amounts and currencies, two same-amount recurring bills and four invoices nothing pays (one overdue). Numbers start with `SEED-`. It never creates matches and uploads nothing.
+- For each invoice it writes an Invoice Template v1 workbook to `backend/seed_output/` (ignored by git; `--out <folder>` to change it), which the parser reads back with no warnings.
+- Running it again skips what exists. `--remove` keeps invoices with a confirmed match or a file: unmatch first.
+- It prints counts only.
 
 ## Code quality
 
@@ -280,10 +317,10 @@ uv run pytest -q
 supabase stop       # when you're done
 ```
 
-The stack can stay running between test runs; the tests need it to be up. The sync logic tests need no database:
+The stack can stay running between test runs; the tests need it to be up. The sync and reconciliation engine tests need no database:
 
 ```powershell
-uv run pytest -q tests/test_plaid_sync.py
+uv run pytest -q tests/test_plaid_sync.py tests/test_reconciliation_engine.py
 ```
 
 ### How it works
@@ -322,6 +359,7 @@ Every story ships its own tests. Use the shared pieces in `tests/`:
 | `committed` | `conftest.py` | A factory of sessions that really commit, wiped afterwards |
 | `make_user`, `make_business`, `add_member` | `factories.py` | Rows through the given session (`make_user` goes through `auth.users` and the sign-up trigger) |
 | `make_counterparty`, `make_invoice`, `make_invoice_file` | `factories.py` | Invoice rows; `make_invoice(..., amount_matched=...)` sets a matched amount directly |
+| `make_plaid_item`, `make_financial_account`, `make_transaction`, `make_match` | `factories.py` | Bank rows and reconciliation decisions. `make_transaction` defaults to 100.00 CAD money out, posted and live; `make_match` does **not** update the invoice's `amount_matched` |
 | `fake_storage` | `conftest.py` | An in-memory Storage the routes use; its `objects` and `deleted` show what happened, and `.failing = {"upload", "delete", "sign"}` simulates an outage |
 | `local_storage` | `conftest.py` | The real `invoice-files` bucket on the local stack, cleaned up afterwards |
 | `template_bytes()`, `workbook_bytes(mutate)`, `rezip(...)` | `workbooks.py` | The template fixture `tests/fixtures/invoice_template_v1.xlsx` as bytes; a copy changed through openpyxl (named cells via `set_cell`, `set_line`, `clear_lines`); a copy with zip members added, replaced or dropped |

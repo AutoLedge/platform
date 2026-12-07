@@ -55,6 +55,15 @@ class PlaidItemResponse(BaseModel):
     accounts: list[AccountResponse]
 
 
+class NeedsAttentionNotice(BaseModel):
+    """Reconciliation matches needing attention (GET .../reconciliation/
+    needs-attention) after a sync: `new` were flagged by this sync, `total`
+    are flagged now."""
+
+    new: int
+    total: int
+
+
 class SyncResponse(BaseModel):
     """Result of a manual sync: Plaid's change counts and the connection after it."""
 
@@ -62,3 +71,5 @@ class SyncResponse(BaseModel):
     modified: int
     removed: int
     item: PlaidItemResponse
+    # Null if it couldn't be computed: the sync itself still happened.
+    needs_attention: NeedsAttentionNotice | None = None
