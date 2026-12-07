@@ -58,10 +58,29 @@ export const DATE_PRESETS: DatePreset[] = [
   },
 ];
 
+const byId = (id: string) => DATE_PRESETS.find((p) => p.id === id)!;
+
+/** Invoices filter on the issue date: SPEC-N23 §3. */
+export const INVOICE_DATE_PRESETS: DatePreset[] = [
+  byId("this-month"),
+  byId("last-month"),
+  {
+    id: "last-30-days",
+    label: "Last 30 days",
+    range: (t) => ({ from: day(t.getFullYear(), t.getMonth(), t.getDate() - 29), to: toISODate(t) }),
+  },
+  byId("year-to-date"),
+];
+
 /** The preset whose dates equal the filter's, if any. */
-export function matchPreset(from: string | undefined, to: string | undefined, today = new Date()) {
+export function matchPreset(
+  from: string | undefined,
+  to: string | undefined,
+  today = new Date(),
+  presets: DatePreset[] = DATE_PRESETS,
+) {
   if (!from || !to) return undefined;
-  return DATE_PRESETS.find((p) => {
+  return presets.find((p) => {
     const r = p.range(today);
     return r.from === from && r.to === to;
   });

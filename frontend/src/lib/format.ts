@@ -53,6 +53,11 @@ export function formatMoney(
   return new Intl.NumberFormat('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)
 }
 
+/** An invoice amount in its own currency: "$860.38" in the business currency, "US$45.00" otherwise. */
+export function formatInvoiceMoney(value: string, currency: string) {
+  return formatMoney(value, currency, { businessCurrency: BUSINESS_CURRENCY })
+}
+
 /** "Chequing ••4821", or just the name when there is no mask. */
 export function formatAccount(name: string, mask: string | null) {
   return mask ? `${name} ••${mask}` : name

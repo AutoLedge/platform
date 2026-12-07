@@ -1,349 +1,355 @@
-import { useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
-import invoicesData from '@/data/invoices.json'
-import uploadIcon from '@/assets/icons/upload.svg'
-import fileTextIcon from '@/assets/icons/file-text.svg'
+import { Suspense, type ReactNode } from "react";
+import { Link, Outlet, useLoaderData, useParams } from "react-router";
+import { useQuery, useSuspenseInfiniteQuery } from "@tanstack/react-query";
+import { CircleCheckIcon, FileTextIcon, SearchXIcon, TriangleAlertIcon } from "lucide-react";
+import { useFilterUrl } from "@/components/filters/filter-url";
 import {
-  FilterSelect,
-  ResetFilters,
-  SearchInput,
-  StatusBadge,
-  StatusTabs,
-  TablePagination,
-  paginate,
-  type BadgeTone,
-} from '@/components/LedgerControls'
-import { fuzzyFilter } from '@/lib/fuzzy-search'
-import { formatCurrency, formatDate, parseLocalDate } from '@/lib/format'
-import '@/styles/invoices.css'
+  DirectionCell,
+  DueCell,
+  FileCell,
+  InvoiceNumberLink,
+  RowActions,
+  StatusCell,
+} from "@/components/invoices/invoice-cells";
+import {
+  ImportButton,
+  InvoiceFilterRow,
+  InvoiceStatusTabs,
+  NewInvoiceButton,
+} from "@/components/invoices/invoice-filters";
+import { useCounterpartyName } from "@/components/invoices/invoice-hooks";
+import { OutstandingBand } from "@/components/invoices/outstanding-band";
+import { QueryErrorBoundary } from "@/components/query-error-boundary";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { formatRange } from "@/lib/date-ranges";
+import { formatInvoiceMoney, formatShortDate, parseLocalDate } from "@/lib/format";
+import { invoicesQuery, type InvoiceFilters } from "@/queries/invoices";
+import { reconciliationSummaryQuery } from "@/queries/reconciliation";
+import type { invoicesLoader } from "@/routes/invoices/invoices-loaders";
 
-// ── Data shapes (mirror the fake JSON until the FastAPI endpoint exists) ──
-
-type InvoiceType = 'sales' | 'purchase'
-type PaymentStatus = 'paid' | 'unpaid' | 'overdue'
-
-type Invoice = {
-  id: string
-  number: string
-  type: InvoiceType
-  counterparty: string
-  /** Local ISO dates, e.g. "2026-10-20" */
-  issueDate: string
-  dueDate: string
-  amount: number
-  status: PaymentStatus
-  documentName: string
-  /** Bank transaction this invoice was matched to (sample id; not linked to real transactions yet) */
-  matchedTransactionId: string | null
-}
-
-const invoices = invoicesData.invoices as Invoice[]
-
-/** Query param set by the Transactions page's invoice links: /invoices?invoice=INV-1048 */
-const INVOICE_PARAM = 'invoice'
-
-// ── Filter definitions ──
-
-const PAGE_SIZE = 6
-
-type IssueRangeId = 'october' | 'october-first-half' | 'october-second-half'
-
-const issueRanges: { id: IssueRangeId; label: string; test: (date: Date) => boolean }[] = [
-  { id: 'october', label: 'Oct 1–31, 2026', test: (date) => date.getFullYear() === 2026 && date.getMonth() === 9 },
-  { id: 'october-first-half', label: 'Oct 1–15, 2026', test: (date) => date >= new Date(2026, 9, 1) && date < new Date(2026, 9, 16) },
-  { id: 'october-second-half', label: 'Oct 16–31, 2026', test: (date) => date >= new Date(2026, 9, 16) && date < new Date(2026, 10, 1) },
-]
-
-type TypeFilterId = 'all' | InvoiceType
-
-const typeFilters: { value: TypeFilterId; label: string }[] = [
-  { value: 'all', label: 'Sales & purchases' },
-  { value: 'sales', label: 'Sales' },
-  { value: 'purchase', label: 'Purchases' },
-]
-
-type AmountRangeId = 'any' | 'under-100' | '100-1000' | 'over-1000'
-
-const amountRanges: { id: AmountRangeId; label: string; test: (amount: number) => boolean }[] = [
-  { id: 'any', label: 'Any amount', test: () => true },
-  { id: 'under-100', label: 'Under $100', test: (amount) => amount < 100 },
-  { id: '100-1000', label: '$100 – $1,000', test: (amount) => amount >= 100 && amount <= 1000 },
-  { id: 'over-1000', label: 'Over $1,000', test: (amount) => amount > 1000 },
-]
-
-type StatusTab = 'all' | PaymentStatus
-
-const statusTabs: { id: StatusTab; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'paid', label: 'Paid' },
-  { id: 'unpaid', label: 'Unpaid' },
-  { id: 'overdue', label: 'Overdue' },
-]
-
-const statusDisplay: Record<PaymentStatus, { label: string; tone: BadgeTone }> = {
-  paid: { label: 'Paid', tone: 'positive' },
-  unpaid: { label: 'Unpaid', tone: 'neutral' },
-  overdue: { label: 'Overdue', tone: 'warning' },
-}
-
-type Filters = {
-  issueRange: IssueRangeId
-  type: TypeFilterId
-  counterparty: string
-  amountRange: AmountRangeId
-}
-
-const defaultFilters: Filters = { issueRange: 'october', type: 'all', counterparty: 'all', amountRange: 'any' }
-
-const counterpartyOptions = [...new Set(invoices.map((invoice) => invoice.counterparty))].sort((a, b) => a.localeCompare(b))
-
-function typeLabel(type: InvoiceType) {
-  return type === 'sales' ? 'Sales' : 'Purchase'
-}
-
-/** Every value a person might type to find an invoice. */
-function searchFields(invoice: Invoice) {
-  return [
-    invoice.number,
-    typeLabel(invoice.type),
-    invoice.counterparty,
-    formatDate(parseLocalDate(invoice.issueDate)),
-    formatDate(parseLocalDate(invoice.dueDate)),
-    formatCurrency(invoice.amount),
-    statusDisplay[invoice.status].label,
-    invoice.documentName,
-  ]
-}
+const PAGE = "invoices";
+const RANGE_ORDER_MESSAGE = "'from' must be on or before 'to'";
 
 // ── Route component ──
 
 export default function Invoices() {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const invoiceParam = searchParams.get(INVOICE_PARAM)
+  const businessId = useParams().businessId!;
+  const { filters, invalidRange } = useLoaderData<typeof invoicesLoader>();
 
-  const [filters, setFilters] = useState<Filters>(defaultFilters)
-  const [statusTab, setStatusTab] = useState<StatusTab>('all')
-  const [search, setSearch] = useState('')
-  const [sortDirection, setSortDirection] = useState<'desc' | 'asc'>('desc')
-  const [page, setPage] = useState(1)
-  const uploadInput = useRef<HTMLInputElement>(null)
+  return (
+    // Same frame as Transactions: no visible title (the breadcrumb names the page).
+    <main className="mx-auto flex w-full max-w-[1240px] flex-col gap-4 px-8 pt-6 pb-10 max-md:px-4">
+      <h1 className="sr-only">Invoices</h1>
+      <InvoiceFilterRow businessId={businessId} filters={filters} />
+      {invalidRange ? (
+        <InvoiceCard businessId={businessId} status={filters.status}>
+          <p role="alert" className="px-4 py-10 text-center text-[13px] text-destructive">
+            {RANGE_ORDER_MESSAGE}
+          </p>
+        </InvoiceCard>
+      ) : (
+        // Keyed by the filters too: a new filter clears a load error and tries again.
+        <QueryErrorBoundary
+          key={JSON.stringify(filters)}
+          fallback={(retry) => (
+            <InvoiceCard businessId={businessId} status={filters.status}>
+              <LoadError onRetry={retry} />
+            </InvoiceCard>
+          )}
+        >
+          {/* Keyed by the filters: each change mounts a new boundary and shows the skeleton. */}
+          <Suspense
+            key={JSON.stringify(filters)}
+            fallback={
+              <InvoiceCard businessId={businessId} status={filters.status}>
+                <TableSkeleton />
+              </InvoiceCard>
+            }
+          >
+            <InvoiceTable businessId={businessId} filters={filters} />
+          </Suspense>
+        </QueryErrorBoundary>
+      )}
+      {/* The create and edit sheets (N23.3) open here, over the list. */}
+      <Outlet />
+    </main>
+  );
+}
 
-  const issueRange = issueRanges.find((range) => range.id === filters.issueRange) ?? issueRanges[0]
-  const amountRange = amountRanges.find((range) => range.id === filters.amountRange) ?? amountRanges[0]
+/** Tabs with counts, the Outstanding band, then the table or its state. */
+function InvoiceCard({
+  businessId,
+  status,
+  children,
+}: {
+  businessId: string;
+  status: InvoiceFilters["status"];
+  children: ReactNode;
+}) {
+  const { data: summary } = useQuery(reconciliationSummaryQuery(businessId));
+  return (
+    <section aria-label="Invoices" className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-2">
+        <InvoiceStatusTabs businessId={businessId} status={status} />
+        <span className="pr-2 text-xs text-muted-foreground">Counts cover every invoice, not just this page</span>
+      </div>
+      {summary && <OutstandingBand amounts={summary.amounts} />}
+      {children}
+    </section>
+  );
+}
 
-  // Opened from a transaction's invoice link: show only that invoice, ignoring the other filters.
-  const filtered = invoiceParam
-    ? invoices.filter((invoice) => invoice.number === invoiceParam)
-    : fuzzyFilter(
-        invoices.filter(
-          (invoice) =>
-            issueRange.test(parseLocalDate(invoice.issueDate)) &&
-            (filters.type === 'all' || invoice.type === filters.type) &&
-            (filters.counterparty === 'all' || invoice.counterparty === filters.counterparty) &&
-            amountRange.test(invoice.amount),
-        ),
-        search,
-        searchFields,
-      )
+// ── Table ──
 
-  const counts: Record<StatusTab, number> = {
-    all: filtered.length,
-    paid: filtered.filter((invoice) => invoice.status === 'paid').length,
-    unpaid: filtered.filter((invoice) => invoice.status === 'unpaid').length,
-    overdue: filtered.filter((invoice) => invoice.status === 'overdue').length,
+// SPEC-N23 §2: Invoice 150 · Counterparty · Direction 120 · Issued 90 · Due 190 · Total 110 ·
+// Status 220 · File 44 · Actions 48. Below 1060 the card scrolls sideways.
+function InvoiceTableFrame({ children }: { children: ReactNode }) {
+  return (
+    <Table className="min-w-[1060px] table-fixed">
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead className="w-[150px]">Invoice</TableHead>
+          <TableHead>Counterparty</TableHead>
+          <TableHead className="w-[120px]">Direction</TableHead>
+          <TableHead className="w-[90px]">
+            Issued <span aria-hidden="true">↓</span>
+            <span className="sr-only">, newest first</span>
+          </TableHead>
+          <TableHead className="w-[190px]">Due</TableHead>
+          <TableHead className="w-[110px] text-right">Total</TableHead>
+          <TableHead className="w-[220px]">Status</TableHead>
+          <TableHead className="w-[44px]">
+            <span className="sr-only">File</span>
+          </TableHead>
+          <TableHead className="w-[48px]">
+            <span className="sr-only">Actions</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>{children}</TableBody>
+    </Table>
+  );
+}
+
+function TableSkeleton() {
+  const widths = ["w-3/4", "w-1/2", "w-2/3", "w-3/5", "w-4/5", "w-1/2", "w-2/3", "w-3/4"];
+  return (
+    <div aria-busy="true" aria-label="Loading invoices">
+      <InvoiceTableFrame>
+        {widths.map((width, i) => (
+          <TableRow key={i} className="h-[37px] hover:bg-transparent">
+            <TableCell>
+              <Skeleton className="h-3.5 w-24" />
+            </TableCell>
+            <TableCell>
+              <Skeleton className={`h-3.5 ${width}`} />
+            </TableCell>
+            <TableCell>
+              <Skeleton className="h-3.5 w-16" />
+            </TableCell>
+            <TableCell>
+              <Skeleton className="h-3.5 w-12" />
+            </TableCell>
+            <TableCell>
+              <Skeleton className="h-3.5 w-12" />
+            </TableCell>
+            <TableCell>
+              <Skeleton className="ml-auto h-3.5 w-16" />
+            </TableCell>
+            <TableCell>
+              <Skeleton className="h-3.5 w-24" />
+            </TableCell>
+            <TableCell />
+            <TableCell />
+          </TableRow>
+        ))}
+      </InvoiceTableFrame>
+      <div className="flex min-h-[53px] items-center border-t border-border px-4">
+        <Skeleton className="h-3.5 w-40" />
+      </div>
+    </div>
+  );
+}
+
+function InvoiceTable({ businessId, filters }: { businessId: string; filters: InvoiceFilters }) {
+  const { data, hasNextPage, fetchNextPage, isFetchingNextPage, isFetchNextPageError } = useSuspenseInfiniteQuery(
+    invoicesQuery(businessId, filters),
+  );
+  const rows = data.pages.flatMap((page) => page.items);
+
+  return (
+    <InvoiceCard businessId={businessId} status={filters.status}>
+      {rows.length === 0 ? (
+        <NoInvoices businessId={businessId} filters={filters} />
+      ) : (
+        <InvoiceTableFrame>
+          {rows.map((invoice) => (
+            <TableRow key={invoice.id}>
+              <TableCell>
+                <InvoiceNumberLink invoice={invoice} />
+              </TableCell>
+              <TableCell>
+                <span className="block truncate font-medium" title={invoice.counterparty_name}>
+                  {invoice.counterparty_name}
+                </span>
+              </TableCell>
+              <TableCell>
+                <DirectionCell direction={invoice.direction} />
+              </TableCell>
+              <TableCell className="text-muted-foreground">
+                {formatShortDate(parseLocalDate(invoice.issue_date))}
+              </TableCell>
+              <TableCell>
+                <DueCell due={invoice.due_date} overdue={invoice.overdue} />
+              </TableCell>
+              <TableCell className="text-right font-medium tabular-nums">
+                {formatInvoiceMoney(invoice.total, invoice.currency)}
+              </TableCell>
+              <TableCell>
+                <StatusCell invoice={invoice} />
+              </TableCell>
+              <TableCell className="px-1 py-0">
+                <FileCell invoice={invoice} />
+              </TableCell>
+              <TableCell className="py-0 pr-2 pl-0">
+                <RowActions invoice={invoice} />
+              </TableCell>
+            </TableRow>
+          ))}
+        </InvoiceTableFrame>
+      )}
+
+      {rows.length > 0 && (
+        // Same height with or without "Load more" (and as the skeleton footer): no shift.
+        <div className="flex min-h-[53px] items-center justify-between gap-4 border-t border-border px-4 py-2.5">
+          <p className="text-[13px] text-muted-foreground">
+            Showing {rows.length} {rows.length === 1 ? "invoice" : "invoices"}
+          </p>
+          <div className="flex items-center gap-3">
+            {isFetchNextPageError && !isFetchingNextPage && (
+              <span role="alert" className="text-[13px] text-destructive">
+                Couldn't load more invoices.
+              </span>
+            )}
+            {hasNextPage && (
+              <Button variant="outline" disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>
+                {isFetchingNextPage ? "Loading…" : "Load more"}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </InvoiceCard>
+  );
+}
+
+// ── States (SPEC-N23 §4) ──
+
+const STATUS_LABELS = { unmatched: "Unmatched", partial: "Partial", matched: "Matched" } as const;
+
+const EMPTY_TABS = {
+  matched: { title: "No matched invoices yet", description: "An invoice shows up here once a bank transaction is matched to it." },
+  unmatched: { title: "No unmatched invoices", description: "Every invoice has a payment." },
+  partial: { title: "No partial invoices", description: "No invoice is part-paid." },
+} as const;
+
+function NoInvoices({ businessId, filters }: { businessId: string; filters: InvoiceFilters }) {
+  const { href } = useFilterUrl(PAGE);
+  const counterpartyName = useCounterpartyName(businessId, filters);
+  const { status, direction, q, from, to, counterparty_id } = filters;
+  const filtered = Boolean(direction || q || from || to || counterparty_id);
+
+  if (filtered) {
+    const active = [
+      status && STATUS_LABELS[status],
+      direction && (direction === "payable" ? "Payable" : "Receivable"),
+      counterparty_id && (counterpartyName ?? "Selected counterparty"),
+      q && `“${q}”`,
+      (from || to) && formatRange(from, to),
+    ].filter(Boolean);
+    return (
+      <Empty className="py-12">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <SearchXIcon />
+          </EmptyMedia>
+          <EmptyTitle>No invoices match these filters</EmptyTitle>
+          <EmptyDescription>{active.join(" · ")}</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          {/* Clears the filters but keeps the tab, like Reset. */}
+          <Button
+            variant="outline"
+            render={<Link to={href({ q: undefined, from: undefined, to: undefined, direction: undefined, counterparty_id: undefined })} />}
+            nativeButton={false}
+          >
+            Clear filters
+          </Button>
+        </EmptyContent>
+      </Empty>
+    );
   }
 
-  const visible = filtered
-    .filter((invoice) => statusTab === 'all' || invoice.status === statusTab)
-    .sort((a, b) => {
-      const byDate = a.issueDate.localeCompare(b.issueDate) || a.number.localeCompare(b.number)
-      return sortDirection === 'desc' ? -byDate : byDate
-    })
-
-  const { rows, start, currentPage, pageCount } = paginate(visible, page, PAGE_SIZE)
-
-  function clearInvoiceParam() {
-    setSearchParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        next.delete(INVOICE_PARAM)
-        return next
-      },
-      { replace: true },
-    )
-  }
-
-  function updateFilter<K extends keyof Filters>(key: K, value: Filters[K]) {
-    clearInvoiceParam()
-    setFilters((current) => ({ ...current, [key]: value }))
-    setPage(1)
-  }
-
-  function updateSearch(value: string) {
-    clearInvoiceParam()
-    setSearch(value)
-    setPage(1)
-  }
-
-  function resetFilters() {
-    clearInvoiceParam()
-    setFilters(defaultFilters)
-    setStatusTab('all')
-    setSearch('')
-    setPage(1)
+  if (status) {
+    const copy = EMPTY_TABS[status];
+    return (
+      <Empty className="py-12">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <CircleCheckIcon />
+          </EmptyMedia>
+          <EmptyTitle>{copy.title}</EmptyTitle>
+          <EmptyDescription>{copy.description}</EmptyDescription>
+        </EmptyHeader>
+        {status === "matched" && (
+          <EmptyContent>
+            <Button variant="link" className="underline" render={<Link to={`/b/${businessId}/reconciliation`} />} nativeButton={false}>
+              Go to Reconciliation
+            </Button>
+          </EmptyContent>
+        )}
+      </Empty>
+    );
   }
 
   return (
-    <main className="ledger-page">
-      <div className="ledger-header">
-        <div className="ledger-intro">
-          <h1>Invoices</h1>
-          <p>Manage sales and purchase invoices, track payments and view documents</p>
-        </div>
-        <button className="ledger-header-action" type="button" onClick={() => uploadInput.current?.click()}>
-          <img src={uploadIcon} alt="" width={16} height={16} />
-          Upload invoices
-        </button>
-        {/* TODO: send selected files to the invoice upload endpoint (Supabase storage) once it exists. */}
-        <input ref={uploadInput} type="file" accept="application/pdf,image/*" multiple hidden />
-      </div>
+    <Empty className="py-12">
+      <EmptyHeader>
+        <EmptyMedia variant="icon" className="bg-secondary text-secondary-foreground">
+          <FileTextIcon />
+        </EmptyMedia>
+        <EmptyTitle>No invoices yet</EmptyTitle>
+        <EmptyDescription>
+          Record the bills you pay and the invoices you issue, then AutoLedge can find the bank transactions that paid
+          them.
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent className="flex-row justify-center">
+        <ImportButton />
+        <NewInvoiceButton />
+      </EmptyContent>
+    </Empty>
+  );
+}
 
-      <div className="ledger-filters">
-        <FilterSelect
-          className="ledger-filter-wide"
-          label="Issue date"
-          value={filters.issueRange}
-          options={issueRanges.map((range) => ({ value: range.id, label: range.label }))}
-          onChange={(value) => updateFilter('issueRange', value as IssueRangeId)}
-        />
-        <FilterSelect
-          className="ledger-filter-narrow"
-          label="Invoice type"
-          value={filters.type}
-          options={typeFilters}
-          onChange={(value) => updateFilter('type', value as TypeFilterId)}
-        />
-        <FilterSelect
-          className="ledger-filter-medium"
-          label="Customer / supplier"
-          value={filters.counterparty}
-          options={[{ value: 'all', label: 'All counterparties' }, ...counterpartyOptions.map((name) => ({ value: name, label: name }))]}
-          onChange={(value) => updateFilter('counterparty', value)}
-        />
-        <FilterSelect
-          className="ledger-filter-narrow"
-          label="Amount (CAD)"
-          value={filters.amountRange}
-          options={amountRanges.map((range) => ({ value: range.id, label: range.label }))}
-          onChange={(value) => updateFilter('amountRange', value as AmountRangeId)}
-        />
-        <ResetFilters onReset={resetFilters} />
-      </div>
-
-      <section className="ledger-card" aria-label="Invoice register">
-        <div className="ledger-toolbar">
-          <StatusTabs
-            ariaLabel="Filter by payment status"
-            tabs={statusTabs}
-            value={statusTab}
-            counts={counts}
-            onChange={(tab) => {
-              setStatusTab(tab)
-              setPage(1)
-            }}
-          />
-          <div className="ledger-toolbar-end">
-            {invoiceParam ? (
-              <span className="ledger-chip">
-                Invoice {invoiceParam}
-                <button type="button" aria-label="Show all invoices" title="Show all invoices" onClick={clearInvoiceParam}>
-                  ×
-                </button>
-              </span>
-            ) : (
-              <SearchInput placeholder="Search invoices" value={search} onChange={updateSearch} />
-            )}
-            <p className="ledger-currency-note">All amounts in CAD</p>
-          </div>
-        </div>
-
-        <div className="ledger-table-scroll">
-          <table className="ledger-table invoices-table">
-            <colgroup>
-              <col className="col-invoice" />
-              <col className="col-counterparty" />
-              <col className="col-issue" />
-              <col className="col-due" />
-              <col className="col-amount" />
-              <col className="col-status" />
-              <col />
-            </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">Invoice</th>
-                <th scope="col">Customer / supplier</th>
-                <th scope="col" aria-sort={sortDirection === 'desc' ? 'descending' : 'ascending'}>
-                  <button type="button" className="ledger-sort" onClick={() => setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc')}>
-                    Issue date {sortDirection === 'desc' ? '↓' : '↑'}
-                  </button>
-                </th>
-                <th scope="col">Due date</th>
-                <th scope="col" className="align-right">
-                  Amount
-                </th>
-                <th scope="col">Payment status</th>
-                <th scope="col">Document</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((invoice) => {
-                const status = statusDisplay[invoice.status]
-                return (
-                  <tr key={invoice.id} className={invoice.number === invoiceParam ? 'is-highlighted' : undefined}>
-                    <td>
-                      <span className="ledger-strong invoice-number">{invoice.number}</span>
-                      <span className="ledger-caption">{typeLabel(invoice.type)}</span>
-                    </td>
-                    <td className="ledger-strong">{invoice.counterparty}</td>
-                    <td className="ledger-item">{formatDate(parseLocalDate(invoice.issueDate))}</td>
-                    <td className={`ledger-item${invoice.status === 'overdue' ? ' invoice-overdue' : ''}`}>
-                      {formatDate(parseLocalDate(invoice.dueDate))}
-                    </td>
-                    <td className="ledger-strong ledger-amount align-right">{formatCurrency(invoice.amount)}</td>
-                    <td>
-                      <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-                    </td>
-                    <td>
-                      {/* TODO: open the stored document (e.g. a Supabase signed URL) once uploads are wired up. */}
-                      <button type="button" className="invoice-document" title={`Open ${invoice.documentName}`}>
-                        <img src={fileTextIcon} alt="" width={15} height={18} />
-                        <span>{invoice.documentName}</span>
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })}
-              {rows.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="ledger-empty">
-                    {invoiceParam ? `Invoice ${invoiceParam} wasn’t found.` : 'No invoices match these filters.'}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <TablePagination
-          noun="invoices"
-          total={visible.length}
-          start={start}
-          shown={rows.length}
-          currentPage={currentPage}
-          pageCount={pageCount}
-          onPageChange={setPage}
-        />
-      </section>
-    </main>
-  )
+function LoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Empty className="py-12">
+      <EmptyHeader>
+        <EmptyMedia variant="icon" className="bg-negative-tint text-destructive">
+          <TriangleAlertIcon />
+        </EmptyMedia>
+        <EmptyTitle>Couldn't load your invoices</EmptyTitle>
+        <EmptyDescription>Check your connection and try again. Nothing has been changed.</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button variant="outline" onClick={onRetry}>
+          Try again
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
 }

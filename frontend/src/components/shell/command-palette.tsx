@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Building2Icon, SearchIcon } from "lucide-react";
+import { ArrowLeftRightIcon, Building2Icon, FileTextIcon } from "lucide-react";
 import { Command, CommandDialog, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { businessPath, mainRoutes, setupRoutes } from "./nav-routes";
 
 /**
  * Ctrl/⌘ K palette (SPEC.md → Command palette). Only what the API supports today:
- * jump to a page, or search transactions. Invoice and vendor results wait for their APIs.
+ * jump to a page, or search invoices or transactions (SPEC-N23 §3). Vendor results wait for their API.
  */
 export default function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
@@ -27,24 +27,34 @@ export default function CommandPalette({ open, onOpenChange }: { open: boolean; 
       open={open}
       onOpenChange={onOpenChange}
       title="Search AutoLedge"
-      description="Jump to a page or search transactions"
+      description="Jump to a page or search invoices and transactions"
     >
       <Command>
         <CommandInput
           value={query}
           onValueChange={setQuery}
-          placeholder={businessId ? "Search transactions or jump to a page…" : "Jump to…"}
+          placeholder={businessId ? "Search invoices and transactions, or jump to a page…" : "Jump to…"}
         />
         <CommandList>
           {businessId && text && (
-            <CommandGroup heading="Transactions">
-              {/* forceMount: cmdk's filter must never hide the search action. */}
+            <CommandGroup heading="Search">
+              {/* forceMount: cmdk's filter must never hide the search actions. */}
+              <CommandItem
+                forceMount
+                value={`search-invoices ${text}`}
+                onSelect={() => go(`${businessPath(businessId, "invoices")}?${new URLSearchParams({ q: text })}`)}
+              >
+                <FileTextIcon />
+                <span className="truncate">
+                  Search invoices for <span className="font-medium">“{text}”</span>
+                </span>
+              </CommandItem>
               <CommandItem
                 forceMount
                 value={`search-transactions ${text}`}
                 onSelect={() => go(`${businessPath(businessId, "transactions")}?${new URLSearchParams({ q: text })}`)}
               >
-                <SearchIcon />
+                <ArrowLeftRightIcon />
                 <span className="truncate">
                   Search transactions for <span className="font-medium">“{text}”</span>
                 </span>
