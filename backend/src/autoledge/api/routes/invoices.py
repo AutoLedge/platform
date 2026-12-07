@@ -66,6 +66,7 @@ from autoledge.services.invoice_parser import (
     parse_invoice,
     validate_xlsx,
 )
+from autoledge.services.invoices import new_invoice
 from autoledge.services.reconciliation_queries import overdue as is_overdue
 from autoledge.services.storage import XLSX_CONTENT_TYPE, StorageServiceError
 
@@ -234,15 +235,7 @@ def create_invoice(
 ) -> InvoiceDetail:
     """Record an invoice. The counterparty is found by name (ignoring case,
     accents, punctuation and legal forms) or created."""
-    counterparty = counterparties.get_or_create(
-        db, ctx.business.id, body.counterparty_name
-    )
-    invoice = Invoice(
-        **body.model_dump(exclude={"counterparty_name"}),
-        business_id=ctx.business.id,
-        counterparty_id=counterparty.id,
-        created_by=user.id,
-    )
+    invoice = new_invoice(db, ctx.business.id, user.id, body)
     _save(db, invoice)
     db.commit()
     return _detail(db, ctx.business.id, invoice.id)
