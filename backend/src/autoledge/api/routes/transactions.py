@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from typing import Annotated
 
 from fastapi import HTTPException, Query, status
-from sqlalchemy import Row, Select, or_, select, tuple_
+from sqlalchemy import Row, Select, exists, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from autoledge.api.deps import CurrentBusiness, DbSession
@@ -146,6 +146,7 @@ def list_transactions(
     pending: bool | None = None,
     reconciliation: ReconciliationFilter | None = None,
     q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+    invoice_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
 ) -> TransactionPage:
@@ -153,7 +154,9 @@ def list_transactions(
 
     `from` / `to` are inclusive dates; `q` is a case-insensitive substring of
     the description or merchant name; `reconciliation` is a reconciliation
-    status, or `pending`. Pass `next_cursor` back as `cursor` for the next
+    status, or `pending`; `invoice_id` keeps the transactions confirmed as
+    paying that invoice (an unknown or another business's invoice gives an
+    empty page, not a 404). Pass `next_cursor` back as `cursor` for the next
     page.
     """
     if date_from and date_to and date_from > date_to:
@@ -183,6 +186,16 @@ def list_transactions(
             or_(
                 Transaction.description.ilike(pattern, escape="\\"),
                 Transaction.merchant_name.ilike(pattern, escape="\\"),
+            )
+        )
+    if invoice_id:
+        # A filter only: order, paging and the `invoices` field stay as they are.
+        query = query.where(
+            exists().where(
+                ReconciliationMatch.transaction_id == Transaction.id,
+                ReconciliationMatch.invoice_id == invoice_id,
+                ReconciliationMatch.status == MatchStatus.CONFIRMED,
+                ReconciliationMatch.business_id == ctx.business.id,
             )
         )
     if cursor:
