@@ -53,16 +53,19 @@ export const TOTAL_MESSAGE = "Use at most 2 decimal places. The total must also 
 export const DUE_BEFORE_ISSUE_MESSAGE = "Due date can't be before the issue date.";
 export const DUPLICATE_MESSAGE = "An invoice with this number already exists for this counterparty and direction.";
 
-export const emptyInvoiceValues: InvoiceFormValues = {
-  direction: "payable",
-  counterparty_name: "",
-  invoice_number: "",
-  issue_date: "",
-  due_date: "",
-  currency: "CAD",
-  total: "",
-  notes: "",
-};
+/** A new invoice's form: empty, in the business currency. */
+export function emptyInvoiceValues(businessCurrency: string): InvoiceFormValues {
+  return {
+    direction: "payable",
+    counterparty_name: "",
+    invoice_number: "",
+    issue_date: "",
+    due_date: "",
+    currency: businessCurrency,
+    total: "",
+    notes: "",
+  };
+}
 
 export function valuesFromInvoice(invoice: Schemas["InvoiceDetail"]): InvoiceFormValues {
   return {

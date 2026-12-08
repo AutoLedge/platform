@@ -54,7 +54,8 @@ export async function createBusinessAction({ request }: ActionFunctionArgs) {
   try {
     business = await apiFetch<Schemas["BusinessResponse"]>("/businesses", {
       method: "POST",
-      json: { name } satisfies Schemas["BusinessCreate"],
+      // No currency yet: the API's default (CAD). The step's currency choice arrives in N25.4.
+      json: { name } satisfies Omit<Schemas["BusinessCreate"], "currency">,
     });
   } catch (error) {
     // Validation problems stay on the page; anything else goes to the error page.

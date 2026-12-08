@@ -19,6 +19,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Schemas } from "@/lib/api";
 import { formatInvoiceMoney as money } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useBusinessCurrency } from "@/queries/businesses";
 import { CounterpartyField } from "./counterparty-field";
 import { DateField } from "./date-field";
 import { FileDropzone } from "./file-dropzone";
@@ -47,17 +48,18 @@ type Invoice = Schemas["InvoiceDetail"];
 
 /** "$1,200.00 of $2,850.00 matched", what's left, and where the matching transaction is. */
 function PaymentSummary({ businessId, invoice }: { businessId: string; invoice: Invoice }) {
+  const businessCurrency = useBusinessCurrency(businessId);
   // A display ratio for the bar only; the amounts shown are the API's own strings.
   const share = Math.min(100, Math.max(0, (Number(invoice.amount_matched) / Number(invoice.total)) * 100));
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border bg-background px-3 py-2.5">
       <div className="flex items-baseline justify-between gap-3">
         <p>
-          <span className="font-mono font-semibold">{money(invoice.amount_matched, invoice.currency)}</span>
-          <span className="text-muted-foreground"> of {money(invoice.total, invoice.currency)} matched</span>
+          <span className="font-mono font-semibold">{money(invoice.amount_matched, invoice.currency, businessCurrency)}</span>
+          <span className="text-muted-foreground"> of {money(invoice.total, invoice.currency, businessCurrency)} matched</span>
         </p>
         <p className="shrink-0">
-          <span className="font-mono font-semibold">{money(invoice.remaining, invoice.currency)}</span>
+          <span className="font-mono font-semibold">{money(invoice.remaining, invoice.currency, businessCurrency)}</span>
           <span className="text-muted-foreground"> left</span>
         </p>
       </div>
@@ -153,7 +155,11 @@ export function InvoiceForm({
   const formRef = useRef<HTMLFormElement>(null);
 
   const submit = useSubmit();
-  const [initial] = useState<InvoiceFormValues>(() => (invoice ? valuesFromInvoice(invoice) : emptyInvoiceValues));
+  const businessCurrency = useBusinessCurrency(businessId);
+  // An invoice being edited keeps its own currency; a new one starts in the business currency.
+  const [initial] = useState<InvoiceFormValues>(() =>
+    invoice ? valuesFromInvoice(invoice) : emptyInvoiceValues(businessCurrency),
+  );
   const [values, setValues] = useState(initial);
   // Fields typed in by hand since the form opened or the last import: the overwrite prompt names them.
   const [typed, setTyped] = useState<ReadonlySet<InvoiceField>>(new Set());
@@ -450,7 +456,7 @@ export function InvoiceForm({
             }
             helper={
               locked && invoice
-                ? `Total can't be below the amount already matched (${money(invoice.amount_matched, invoice.currency)}).`
+                ? `Total can't be below the amount already matched (${money(invoice.amount_matched, invoice.currency, businessCurrency)}).`
                 : undefined
             }
           >

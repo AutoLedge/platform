@@ -109,7 +109,9 @@ export interface paths {
         head?: never;
         /**
          * Update Business
-         * @description Rename the business. Owner only: members get 403, non-members 404.
+         * @description Change the name, the currency or both: only the fields sent. Owner
+         *     only: members get 403, non-members 404. A new currency changes display
+         *     and defaults only; nothing already stored is converted.
          */
         patch: operations["update_business_businesses__business_id__patch"];
         trace?: never;
@@ -635,6 +637,11 @@ export interface components {
         BusinessCreate: {
             /** Name */
             name: string;
+            /**
+             * Currency
+             * @default CAD
+             */
+            currency: string;
         };
         /**
          * BusinessResponse
@@ -648,16 +655,22 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Currency */
+            currency: string;
             role: components["schemas"]["MembershipRole"];
         };
         /**
          * BusinessUpdate
-         * @description Body of PATCH /businesses/{business_id}: rename. Same name rules as
-         *     creation. Unknown fields (role, id, owner_id) are rejected with 422.
+         * @description Body of PATCH /businesses/{business_id}: change the name, the currency,
+         *     or both. Only the fields sent change; at least one is required, and null
+         *     is not a value. Same rules as creation. Unknown fields (role, id,
+         *     owner_id) are rejected with 422.
          */
         BusinessUpdate: {
             /** Name */
-            name: string;
+            name?: string | null;
+            /** Currency */
+            currency?: string | null;
         };
         /** CounterpartyResponse */
         CounterpartyResponse: {

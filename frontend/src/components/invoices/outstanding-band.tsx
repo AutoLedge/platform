@@ -1,6 +1,8 @@
 import { Fragment } from "react";
+import { useParams } from "react-router";
 import type { Schemas } from "@/lib/api";
 import { formatInvoiceMoney } from "@/lib/format";
+import { useBusinessCurrency } from "@/queries/businesses";
 
 // A comparison only: amounts are shown as the API sends them, never added up here.
 const isZero = (amount: string) => Number(amount) === 0;
@@ -10,6 +12,7 @@ const isZero = (amount: string) => Number(amount) === 0;
  * A side with nothing outstanding is hidden; so is the band when no currency has anything.
  */
 export function OutstandingBand({ amounts }: { amounts: Schemas["CurrencyAmounts"][] }) {
+  const businessCurrency = useBusinessCurrency(useParams().businessId!);
   const rows = amounts
     .map((row) => ({
       currency: row.currency,
@@ -35,7 +38,7 @@ export function OutstandingBand({ amounts }: { amounts: Schemas["CurrencyAmounts
                 </span>
               )}
               <span className="text-muted-foreground">{side.label}</span>
-              <strong className="font-semibold tabular-nums">{formatInvoiceMoney(side.amount, row.currency)}</strong>
+              <strong className="font-semibold tabular-nums">{formatInvoiceMoney(side.amount, row.currency, businessCurrency)}</strong>
             </Fragment>
           ))}
         </span>

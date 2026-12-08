@@ -27,6 +27,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatRange } from "@/lib/date-ranges";
 import { formatInvoiceMoney, formatShortDate, parseLocalDate } from "@/lib/format";
+import { useBusinessCurrency } from "@/queries/businesses";
 import { invoicesQuery, type InvoiceFilters } from "@/queries/invoices";
 import { reconciliationSummaryQuery } from "@/queries/reconciliation";
 import type { invoicesLoader } from "@/routes/invoices/invoices-loaders";
@@ -180,6 +181,7 @@ function InvoiceTable({ businessId, filters }: { businessId: string; filters: In
     invoicesQuery(businessId, filters),
   );
   const rows = data.pages.flatMap((page) => page.items);
+  const businessCurrency = useBusinessCurrency(businessId);
 
   return (
     <InvoiceCard businessId={businessId} status={filters.status}>
@@ -207,7 +209,7 @@ function InvoiceTable({ businessId, filters }: { businessId: string; filters: In
                 <DueCell due={invoice.due_date} overdue={invoice.overdue} />
               </TableCell>
               <TableCell className="text-right font-medium tabular-nums">
-                {formatInvoiceMoney(invoice.total, invoice.currency)}
+                {formatInvoiceMoney(invoice.total, invoice.currency, businessCurrency)}
               </TableCell>
               <TableCell>
                 <StatusCell invoice={invoice} />

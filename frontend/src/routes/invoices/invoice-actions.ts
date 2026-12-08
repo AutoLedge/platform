@@ -18,6 +18,7 @@ import { toast } from "@/components/ui/toast";
 import { ApiError, apiErrorMessage, apiFetch, type Schemas } from "@/lib/api";
 import { formatInvoiceMoney } from "@/lib/format";
 import { queryClient } from "@/lib/query-client";
+import { businessCurrencyFor } from "@/queries/businesses";
 import { uploadInvoiceFile } from "@/queries/invoice-files";
 import { invalidateInvoiceData, invoiceQuery } from "@/queries/invoices";
 
@@ -51,13 +52,16 @@ function validationErrors(detail: unknown): InvoiceFormErrors {
 }
 
 /** Expected refusals become messages on the form; anything else goes to the error page. */
-function refusal(error: unknown, matched?: { amount: string; currency: string }): InvoiceActionData {
+function refusal(
+  error: unknown,
+  matched?: { amount: string; currency: string; businessCurrency: string },
+): InvoiceActionData {
   if (!(error instanceof ApiError)) throw error;
   const message = apiErrorMessage(error, "");
   if (error.status === 409) {
     if (message.startsWith("An invoice with this number")) return { errors: { invoice_number: DUPLICATE_MESSAGE } };
     if (message.startsWith("Total can't be below")) {
-      const amount = matched ? ` (${formatInvoiceMoney(matched.amount, matched.currency)})` : "";
+      const amount = matched ? ` (${formatInvoiceMoney(matched.amount, matched.currency, matched.businessCurrency)})` : "";
       return { errors: { total: `Total can't be below the amount already matched${amount}.` } };
     }
     if (message.startsWith("Direction and currency")) return { errors: { direction: `${message}.` } };
@@ -201,7 +205,8 @@ async function updateInvoiceAction({ request, params }: ActionFunctionArgs) {
       json: patch,
     });
   } catch (error) {
-    return refusal(error, { amount: current.amount_matched, currency: current.currency });
+    const businessCurrency = await businessCurrencyFor(businessId);
+    return refusal(error, { amount: current.amount_matched, currency: current.currency, businessCurrency });
   }
 
   await invalidateInvoiceData(queryClient, businessId);
