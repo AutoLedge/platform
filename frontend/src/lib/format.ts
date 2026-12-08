@@ -78,3 +78,10 @@ export function parseLocalDate(value: string) {
   const [hours, minutes] = timePart.split(':').map(Number)
   return new Date(year, month - 1, day, hours, minutes)
 }
+
+/** "18 KB", "7.2 MB" (1 KB = 1024 bytes, as the 5 MB limit is counted). */
+export function formatFileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`
+}

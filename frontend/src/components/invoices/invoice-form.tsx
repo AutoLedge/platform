@@ -1,8 +1,17 @@
 // The create / edit form inside the invoice sheet (SPEC-N23 §5, InvFormNew 1–3, InvFormEdit A–B).
 // The route actions save it; their expected refusals come back here as field messages.
-import { useEffect, useRef, useState } from "react";
-import { Form, Link, useActionData, useLocation, useNavigation } from "react-router";
-import { ArrowDownLeftIcon, ArrowUpRightIcon, CircleAlertIcon, LockIcon, Trash2Icon, WandSparklesIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Form, Link, useActionData, useLocation, useNavigation, useSubmit } from "react-router";
+import {
+  ArrowDownLeftIcon,
+  ArrowUpRightIcon,
+  CircleAlertIcon,
+  InfoIcon,
+  LockIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+  WandSparklesIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,6 +21,8 @@ import { formatInvoiceMoney as money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CounterpartyField } from "./counterparty-field";
 import { DateField } from "./date-field";
+import { FileDropzone } from "./file-dropzone";
+import { FileSection } from "./file-section";
 import { FormField } from "./form-field";
 import { fieldControlClass, selectClass } from "./form-styles";
 import {
@@ -23,10 +34,15 @@ import {
   suggestInvoiceNumber,
   valuesFromInvoice,
   type InvoiceActionData,
+  type InvoiceField,
   type InvoiceFormErrors,
   type InvoiceFormValues,
 } from "./invoice-form-model";
+import { retryAttach } from "./invoice-file-actions";
 import { NotYet } from "./not-yet";
+import { OverwriteDialog } from "./overwrite-dialog";
+import { getPendingFile, setPendingFile, usePendingFile } from "./pending-files";
+import { useInvoiceImport, type ImportReview } from "./use-invoice-import";
 
 type Invoice = Schemas["InvoiceDetail"];
 
@@ -79,6 +95,44 @@ function ErrorSummary({ count, message }: { count: number; message?: string }) {
   );
 }
 
+/** "Read from X. 2 things to check, marked below. Nothing is saved until you press Save." */
+function ReadBanner({ review }: { review: ImportReview }) {
+  const count = Object.values(review.warnings).filter(Boolean).length + (review.totalNotes.length ? 1 : 0);
+  return (
+    <div role="status" className="flex items-start gap-2 rounded-md bg-secondary px-3 py-2.5 text-secondary-foreground">
+      <InfoIcon className="mt-0.5 size-4 flex-none" aria-hidden="true" />
+      <div>
+        <p>
+          <strong className="font-semibold">Read from {review.fileName}.</strong>{" "}
+          {count > 0 && `${count} ${count === 1 ? "thing" : "things"} to check, marked below. `}
+          Nothing is saved until you press Save.
+        </p>
+        {review.general.map((message) => (
+          <p key={message} className="mt-1">
+            <strong className="font-semibold">Check:</strong> {message}
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The invoice was saved but its file wasn't attached (InvFormEdit C). */
+function AttachFailedBanner({ onRetry, retrying }: { onRetry: () => void; retrying: boolean }) {
+  return (
+    <div role="alert" className="flex items-start gap-2 rounded-md bg-negative-tint px-3 py-2.5 text-negative-foreground">
+      <TriangleAlertIcon className="mt-0.5 size-4 flex-none" aria-hidden="true" />
+      <p className="flex-1">
+        <strong className="font-semibold">Invoice saved, but the file couldn't be attached.</strong> Your invoice is
+        safe. Try the upload again.
+      </p>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry} disabled={retrying}>
+        {retrying ? "Retrying…" : "Retry"}
+      </Button>
+    </div>
+  );
+}
+
 export function InvoiceForm({
   businessId,
   invoice,
@@ -96,12 +150,58 @@ export function InvoiceForm({
   const actionData = useActionData() as InvoiceActionData | undefined;
   const formRef = useRef<HTMLFormElement>(null);
 
+  const submit = useSubmit();
   const [initial] = useState<InvoiceFormValues>(() => (invoice ? valuesFromInvoice(invoice) : emptyInvoiceValues));
   const [values, setValues] = useState(initial);
-  const set = <K extends keyof InvoiceFormValues>(name: K, value: InvoiceFormValues[K]) => {
+  // Fields typed in by hand since the form opened or the last import: the overwrite prompt names them.
+  const [typed, setTyped] = useState<ReadonlySet<InvoiceField>>(new Set());
+  const set = <K extends InvoiceField>(name: K, value: InvoiceFormValues[K]) => {
     setValues((current) => ({ ...current, [name]: value }));
     setErrors((current) => (current[name] ? { ...current, [name]: undefined } : current));
+    setTyped((current) => (current.has(name) ? current : new Set(current).add(name)));
+    importer.clearWarning(name);
   };
+
+  // A file chosen for this form waits here until Save ("new", or the invoice's id).
+  const pendingKey = invoice?.id ?? "new";
+  const pending = usePendingFile(pendingKey);
+  const importer = useInvoiceImport({
+    businessId,
+    pendingKey,
+    isEdit: Boolean(invoice),
+    values,
+    setValues,
+    typed,
+    locked: invoice && Number(invoice.amount_matched) > 0 ? ["direction", "currency"] : [],
+    onApplied: (filled) => {
+      setTyped(new Set());
+      setErrors((current) => {
+        const next = { ...current };
+        for (const name of filled) delete next[name];
+        return next;
+      });
+    },
+  });
+  const review = importer.review;
+
+  // The row menu's "Replace file…" hands its file over through the store: read it once the sheet opens.
+  const readIncoming = useEffectEvent(() => {
+    const incoming = getPendingFile(pendingKey);
+    if (incoming?.kind !== "incoming") return;
+    setPendingFile(pendingKey, undefined);
+    void importer.chooseFile(incoming.file, "file");
+  });
+  useEffect(() => readIncoming(), []);
+
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  async function retry() {
+    if (!invoice) return;
+    setRetrying(true);
+    const problem = await retryAttach(businessId, invoice.id, invoice.invoice_number);
+    setRetryError(problem ? [problem.title, problem.detail].filter(Boolean).join(". ") : null);
+    setRetrying(false);
+  }
 
   // Each submit's errors show until their field is changed.
   const [submitted, setSubmitted] = useState(actionData);
@@ -111,7 +211,9 @@ export function InvoiceForm({
     setErrors(actionData?.errors ?? {});
   }
 
-  const dirty = !sameValues(values, initial);
+  // A chosen file is a change too; a failed attach isn't (the invoice is saved, Retry stays in the toast).
+  const fileChanged = pending !== undefined && pending.kind !== "attach-failed";
+  const dirty = !sameValues(values, initial) || fileChanged;
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
   // After a refused submit, focus goes to the first field marked invalid.
@@ -137,11 +239,32 @@ export function InvoiceForm({
       action={`${pathname}${search}`}
       replace
       noValidate
+      onSubmit={(event) => {
+        // Multipart, so the waiting file goes up with the invoice (attached after it is saved).
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        if (pending && pending.kind !== "incoming") data.set("file", pending.file);
+        submit(data, { method: "post", action: `${pathname}${search}`, encType: "multipart/form-data", replace: true });
+      }}
       className="flex min-h-0 flex-1 flex-col"
     >
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 pt-4 pb-5">
         {(errorCount > 0 || actionData?.formError) && (
           <ErrorSummary count={errorCount} message={errorCount ? undefined : actionData?.formError} />
+        )}
+        {pending?.kind === "attach-failed" && <AttachFailedBanner onRetry={retry} retrying={retrying} />}
+        {retryError && (
+          <p role="alert" className="-mt-2 text-xs text-negative-foreground">
+            {retryError}
+          </p>
+        )}
+        {review && !review.notTemplate && <ReadBanner review={review} />}
+        {!invoice && !pending && (
+          <FileDropzone
+            onFile={(file) => void importer.chooseFile(file, "dropzone")}
+            readingName={importer.reading?.source === "dropzone" ? importer.reading.name : undefined}
+            problem={importer.problem?.source === "dropzone" ? importer.problem : null}
+          />
         )}
         {invoice && locked && <PaymentSummary businessId={businessId} invoice={invoice} />}
 
@@ -151,10 +274,17 @@ export function InvoiceForm({
           labelFor={false}
           locked={locked}
           error={errors.direction}
+          warning={review?.warnings.direction}
           helper={locked ? undefined : "Payable: a bill you pay. Receivable: an invoice you issue."}
         >
           {(control) => (
-            <div data-invalid={control["aria-invalid"]}>
+            <div
+              data-invalid={control["aria-invalid"]}
+              className={cn(
+                "rounded-md border border-transparent",
+                (control["aria-invalid"] || control["data-warning"]) && "border-destructive",
+              )}
+            >
               <input type="hidden" name="direction" value={values.direction} />
               <ToggleGroup
                 aria-labelledby="invoice-direction-label"
@@ -185,7 +315,12 @@ export function InvoiceForm({
           id="invoice-counterparty"
           label={party === "customer" ? "Customer" : "Vendor"}
           error={errors.counterparty_name}
-          helper="The other party. Type a new name to add them."
+          warning={review?.warnings.counterparty_name}
+          helper={
+            review?.counterpartyFromFile
+              ? `Taken from the ${party === "customer" ? "Buyer" : "Seller"} on the invoice. A new ${party} is added when you save.`
+              : "The other party. Type a new name to add them."
+          }
         >
           {(control) => (
             <CounterpartyField
@@ -202,6 +337,7 @@ export function InvoiceForm({
           id="invoice-number"
           label="Invoice number"
           error={errors.invoice_number}
+          warning={review?.warnings.invoice_number}
           helper={
             canSuggest ? "Your own numbering. Suggest fills a date-based number you can change." : undefined
           }
@@ -237,7 +373,12 @@ export function InvoiceForm({
         </FormField>
 
         <div className="grid grid-cols-2 gap-3">
-          <FormField id="invoice-issue-date" label="Issue date" error={errors.issue_date}>
+          <FormField
+            id="invoice-issue-date"
+            label="Issue date"
+            error={errors.issue_date}
+            warning={review?.warnings.issue_date}
+          >
             {(control) => (
               <DateField
                 control={control}
@@ -248,7 +389,13 @@ export function InvoiceForm({
               />
             )}
           </FormField>
-          <FormField id="invoice-due-date" label="Due date" optional error={errors.due_date}>
+          <FormField
+            id="invoice-due-date"
+            label="Due date"
+            optional
+            error={errors.due_date}
+            warning={review?.warnings.due_date}
+          >
             {(control) => (
               <DateField
                 control={control}
@@ -262,7 +409,13 @@ export function InvoiceForm({
         </div>
 
         <div className="grid grid-cols-[140px_1fr] gap-3">
-          <FormField id="invoice-currency" label="Currency" locked={locked} error={errors.currency}>
+          <FormField
+            id="invoice-currency"
+            label="Currency"
+            locked={locked}
+            error={errors.currency}
+            warning={review?.warnings.currency}
+          >
             {(control) => (
               <>
                 {/* A disabled select isn't submitted: the locked value still goes with the form. */}
@@ -288,6 +441,11 @@ export function InvoiceForm({
             id="invoice-total"
             label="Total"
             error={errors.total}
+            warning={
+              review?.warnings.total || review?.totalNotes.length
+                ? [review.warnings.total, ...review.totalNotes].filter(Boolean).join(" ")
+                : undefined
+            }
             helper={
               locked && invoice
                 ? `Total can't be below the amount already matched (${money(invoice.amount_matched, invoice.currency)}).`
@@ -317,7 +475,7 @@ export function InvoiceForm({
           </p>
         )}
 
-        <FormField id="invoice-notes" label="Notes" optional error={errors.notes}>
+        <FormField id="invoice-notes" label="Notes" optional error={errors.notes} warning={review?.warnings.notes}>
           {(control) => (
             <Textarea
               {...control}
@@ -326,11 +484,32 @@ export function InvoiceForm({
               onChange={(event) => set("notes", event.target.value)}
               rows={3}
               maxLength={LIMITS.notes}
-              className="min-h-16 resize-y aria-invalid:ring-1 aria-invalid:ring-destructive"
+              className="min-h-16 resize-y data-warning:border-destructive aria-invalid:ring-1 aria-invalid:ring-destructive"
             />
           )}
         </FormField>
+
+        <FileSection
+          businessId={businessId}
+          invoice={invoice}
+          pendingKey={pendingKey}
+          pending={pending}
+          readingName={importer.reading?.source === "file" ? importer.reading.name : undefined}
+          problem={importer.problem?.source === "file" ? importer.problem : null}
+          notTemplate={Boolean(review?.notTemplate)}
+          onChoose={(file) => void importer.chooseFile(file, "file")}
+        />
       </div>
+
+      {importer.prompt && (
+        <OverwriteDialog
+          fileName={importer.prompt.file.name}
+          fields={importer.prompt.conflicts}
+          typed={importer.prompt.typed}
+          onKeep={() => importer.resolvePrompt(false)}
+          onReplace={() => importer.resolvePrompt(true)}
+        />
+      )}
 
       <div className="flex items-center gap-2 border-t border-border bg-background px-5 py-3">
         {invoice && (
@@ -347,7 +526,7 @@ export function InvoiceForm({
           Cancel
         </Button>
         {/* Once saved, the sheet is sliding out: no second submit. */}
-        <Button type="submit" size="lg" disabled={saving || actionData?.saved}>
+        <Button type="submit" size="lg" disabled={saving || actionData?.saved || importer.reading !== null}>
           {saving ? "Saving…" : invoice ? "Save changes" : "Save invoice"}
         </Button>
       </div>

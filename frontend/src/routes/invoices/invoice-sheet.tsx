@@ -1,10 +1,11 @@
 // `/b/:businessId/invoices/new` and `/invoices/:invoiceId`: the create / edit sheet over the list
 // (SPEC-N23 §5). The URL keeps the list's filters, so closing returns to the same list.
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useActionData, useLocation, useNavigate, useParams } from "react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { InvoiceForm } from "@/components/invoices/invoice-form";
 import { firstInvoiceField, type InvoiceActionData } from "@/components/invoices/invoice-form-model";
+import { getPendingFile, setPendingFile, usePendingFile } from "@/components/invoices/pending-files";
 import { StatusCell } from "@/components/invoices/invoice-cells";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -59,6 +60,24 @@ function InvoiceSheet({ businessId, invoice }: { businessId: string; invoice?: S
     }
   }
 
+  // Saved, but the file didn't attach: show the saved invoice's edit sheet, which offers Retry.
+  const attachFailedId = result?.attachFailed?.invoiceId;
+  useEffect(() => {
+    if (attachFailedId && attachFailedId !== invoice?.id)
+      navigate({ pathname: `/b/${businessId}/invoices/${encodeURIComponent(attachFailedId)}`, search }, { replace: true });
+  }, [attachFailedId, invoice?.id, businessId, search, navigate]);
+
+  // A file chosen in this sheet but not saved is dropped when the sheet goes. A failed attach stays:
+  // its toast still offers Retry.
+  const pendingKey = invoice?.id ?? "new";
+  const pending = usePendingFile(pendingKey);
+  useEffect(
+    () => () => {
+      if (getPendingFile(pendingKey)?.kind !== "attach-failed") setPendingFile(pendingKey, undefined);
+    },
+    [pendingKey],
+  );
+
   // Esc, ✕, an outside click and Cancel all come here; typed changes ask first.
   function requestClose() {
     if (dirty) setConfirmDiscard(true);
@@ -90,7 +109,9 @@ function InvoiceSheet({ businessId, invoice }: { businessId: string; invoice?: S
               </div>
             ) : (
               <SheetDescription className="text-xs">
-                Fill it in by hand, or import an Excel file and check the result.
+                {pending?.kind === "import"
+                  ? "Review what was read from the file, then save."
+                  : "Fill it in by hand, or import an Excel file and check the result."}
               </SheetDescription>
             )}
           </SheetHeader>

@@ -22,7 +22,6 @@ import { cn } from "@/lib/utils";
 import { counterpartiesQuery, type InvoiceFilters } from "@/queries/invoices";
 import { reconciliationSummaryQuery } from "@/queries/reconciliation";
 import { useCounterpartyName, useDebouncedValue } from "./invoice-hooks";
-import { NotYet } from "./not-yet";
 
 const PAGE = "invoices";
 
@@ -137,15 +136,14 @@ function DirectionFilter({ direction }: { direction: InvoiceFilters["direction"]
 
 // ── Create buttons ──
 
+/** Opens the new-invoice sheet, whose drop area imports the file. */
 export function ImportButton() {
-  // Excel import arrives with N23.4.
+  const { search } = useLocation();
   return (
-    <NotYet>
-      <Button variant="outline" size="lg" disabled>
-        <FileSpreadsheetIcon data-icon="inline-start" className="text-muted-foreground" />
-        Import from Excel
-      </Button>
-    </NotYet>
+    <Button variant="outline" size="lg" render={<Link to={{ pathname: "new", search }} />} nativeButton={false}>
+      <FileSpreadsheetIcon data-icon="inline-start" className="text-muted-foreground" />
+      Import from Excel
+    </Button>
   );
 }
 

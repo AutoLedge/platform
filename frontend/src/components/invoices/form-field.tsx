@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CircleAlertIcon, LockIcon } from "lucide-react";
+import { CircleAlertIcon, LockIcon, TriangleAlertIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** What a control needs to point at its label's helper and error (SPEC-N23 §8). */
@@ -7,6 +7,8 @@ export type FieldControlProps = {
   id: string;
   "aria-invalid": true | undefined;
   "aria-describedby": string | undefined;
+  /** An import warning: a red border, no ring (the field isn't wrong, just worth a look). */
+  "data-warning": true | undefined;
 };
 
 /**
@@ -20,6 +22,7 @@ export function FormField({
   locked = false,
   helper,
   error,
+  warning,
   className,
   labelFor = true,
   children,
@@ -30,13 +33,16 @@ export function FormField({
   locked?: boolean;
   helper?: ReactNode;
   error?: string;
+  /** An import warning, shown as "Check: …" (SPEC-N23 §6). */
+  warning?: ReactNode;
   className?: string;
   labelFor?: boolean;
   children: (control: FieldControlProps) => ReactNode;
 }) {
   const helperId = helper ? `${id}-help` : undefined;
   const errorId = error ? `${id}-error` : undefined;
-  const describedBy = [errorId, helperId].filter(Boolean).join(" ") || undefined;
+  const warningId = warning ? `${id}-warning` : undefined;
+  const describedBy = [errorId, warningId, helperId].filter(Boolean).join(" ") || undefined;
   const labelContent = (
     <>
       {locked && <LockIcon className="size-3.5" aria-hidden="true" />}
@@ -56,12 +62,25 @@ export function FormField({
           {labelContent}
         </span>
       )}
-      {children({ id, "aria-invalid": error ? true : undefined, "aria-describedby": describedBy })}
+      {children({
+        id,
+        "aria-invalid": error ? true : undefined,
+        "aria-describedby": describedBy,
+        "data-warning": warning && !error ? true : undefined,
+      })}
       {error && (
         <p id={errorId} className="flex items-start gap-1.5 text-xs/4 text-negative-foreground">
           <CircleAlertIcon className="mt-px size-3.5 flex-none" aria-hidden="true" />
           {error}
         </p>
+      )}
+      {warning && (
+        <div id={warningId} className="flex items-start gap-1.5 text-xs/4 text-foreground">
+          <TriangleAlertIcon className="mt-px size-3.5 flex-none text-destructive" aria-hidden="true" />
+          <div>
+            <strong className="font-semibold">Check:</strong> {warning}
+          </div>
+        </div>
       )}
       {helper && (
         <p id={helperId} className="text-xs/4 text-muted-foreground">

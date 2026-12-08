@@ -11,10 +11,13 @@ import {
   type InvoiceFormErrors,
   type InvoiceFormValues,
 } from "@/components/invoices/invoice-form-model";
+import { showAttachFailed } from "@/components/invoices/invoice-file-actions";
+import { setPendingFile } from "@/components/invoices/pending-files";
 import { toast } from "@/components/ui/toast";
 import { ApiError, apiErrorMessage, apiFetch, type Schemas } from "@/lib/api";
 import { formatInvoiceMoney } from "@/lib/format";
 import { queryClient } from "@/lib/query-client";
+import { uploadInvoiceFile } from "@/queries/invoice-files";
 import { invalidateInvoiceData, invoiceQuery } from "@/queries/invoices";
 
 // `/b/:businessId/invoices/new` and `/b/:businessId/invoices/:invoiceId`: the sheet over the list.
@@ -70,14 +73,42 @@ function refusal(error: unknown, matched?: { amount: string; currency: string })
 
 const SAVED = { errors: {}, saved: true } as const satisfies InvoiceActionData;
 
-function saved(invoiceNumber: string) {
-  toast.add({ title: `Invoice ${invoiceNumber} saved` });
+/** The file sent with the form (multipart), if one was chosen. */
+function formFile(form: FormData): File | null {
+  const file = form.get("file");
+  return file instanceof File && file.size > 0 ? file : null;
+}
+
+/**
+ * After the invoice is saved: attach its file. A failed upload rolls nothing back (Sebastian,
+ * 2026-12-07): the file waits under the invoice's id, a toast offers Retry until dismissed, and the
+ * sheet shows this invoice with the same Retry.
+ */
+async function savedWithFile(
+  businessId: string,
+  invoice: Schemas["InvoiceDetail"],
+  file: File | null,
+): Promise<InvoiceActionData> {
+  if (!file) {
+    toast.add({ type: "success", title: `Invoice ${invoice.invoice_number} saved` });
+    return SAVED;
+  }
+  try {
+    await uploadInvoiceFile(queryClient, businessId, invoice.id, file);
+  } catch {
+    setPendingFile(invoice.id, { file, kind: "attach-failed" });
+    showAttachFailed(businessId, invoice.id, invoice.invoice_number);
+    return { errors: {}, attachFailed: { invoiceId: invoice.id } };
+  }
+  setPendingFile(invoice.id, undefined);
+  toast.add({ type: "success", title: "Invoice saved and file attached" });
   return SAVED;
 }
 
 export async function createInvoiceAction({ request, params }: ActionFunctionArgs) {
   const businessId = params.businessId!;
-  const values = readInvoiceForm(await request.formData());
+  const form = await request.formData();
+  const values = readInvoiceForm(form);
   const errors = validateInvoiceForm(values);
   if (Object.keys(errors).length) return { errors } satisfies InvoiceActionData;
 
@@ -100,8 +131,9 @@ export async function createInvoiceAction({ request, params }: ActionFunctionArg
     return refusal(error);
   }
 
+  // Refresh after the invoice save itself, whatever happens to the file.
   await invalidateInvoiceData(queryClient, businessId);
-  return saved(invoice.invoice_number);
+  return savedWithFile(businessId, invoice, formFile(form));
 }
 
 /** Only what changed: the API treats every field sent as a change (null clears due date and notes). */
@@ -121,14 +153,16 @@ function changes(values: InvoiceFormValues, current: Schemas["InvoiceDetail"]): 
 export async function updateInvoiceAction({ request, params }: ActionFunctionArgs) {
   const businessId = params.businessId!;
   const invoiceId = params.invoiceId!;
-  const values = readInvoiceForm(await request.formData());
+  const form = await request.formData();
+  const values = readInvoiceForm(form);
   const errors = validateInvoiceForm(values);
   if (Object.keys(errors).length) return { errors } satisfies InvoiceActionData;
+  const file = formFile(form);
 
   const current = await queryClient.ensureQueryData(invoiceQuery(businessId, invoiceId));
   const patch = changes(values, current);
-  // Nothing changed: the API refuses an empty update, and there is nothing to save.
-  if (Object.keys(patch).length === 0) return SAVED;
+  // No field changed: the API refuses an empty update. A chosen file may still need attaching.
+  if (Object.keys(patch).length === 0) return file ? savedWithFile(businessId, current, file) : SAVED;
 
   let invoice: Schemas["InvoiceDetail"];
   try {
@@ -141,5 +175,5 @@ export async function updateInvoiceAction({ request, params }: ActionFunctionArg
   }
 
   await invalidateInvoiceData(queryClient, businessId);
-  return saved(invoice.invoice_number);
+  return savedWithFile(businessId, invoice, file);
 }

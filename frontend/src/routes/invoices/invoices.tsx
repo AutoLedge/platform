@@ -1,5 +1,6 @@
 import { Suspense, type ReactNode } from "react";
 import { Link, Outlet, useLoaderData, useParams } from "react-router";
+import { TemplateLink } from "@/components/invoices/file-dropzone";
 import { useQuery, useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import { CircleCheckIcon, FileTextIcon, SearchXIcon, TriangleAlertIcon } from "lucide-react";
 import { useFilterUrl } from "@/components/filters/filter-url";
@@ -327,9 +328,12 @@ function NoInvoices({ businessId, filters }: { businessId: string; filters: Invo
           them.
         </EmptyDescription>
       </EmptyHeader>
-      <EmptyContent className="flex-row justify-center">
-        <ImportButton />
-        <NewInvoiceButton />
+      <EmptyContent>
+        <div className="flex flex-row justify-center gap-2">
+          <ImportButton />
+          <NewInvoiceButton />
+        </div>
+        <TemplateLink>Download the Excel template</TemplateLink>
       </EmptyContent>
     </Empty>
   );

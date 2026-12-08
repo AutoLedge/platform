@@ -34,7 +34,13 @@ export type InvoiceFormErrors = Partial<Record<InvoiceField, string>>;
  * What a submit returns from the action. A refusal carries field messages or one message for the
  * form; `saved` means the invoice is saved (or there was nothing to save) and the sheet can close.
  */
-export type InvoiceActionData = { errors: InvoiceFormErrors; formError?: string; saved?: true };
+export type InvoiceActionData = {
+  errors: InvoiceFormErrors;
+  formError?: string;
+  saved?: true;
+  /** Saved, but the file upload failed: the sheet becomes (or stays) this invoice's edit sheet. */
+  attachFailed?: { invoiceId: string };
+};
 
 export const CURRENCIES = ["CAD", "USD", "EUR", "GBP"] as const;
 
@@ -150,4 +156,79 @@ export function firstInvoiceField(): HTMLElement | null {
         'button[aria-pressed="true"]:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled)',
       ) ?? null
   );
+}
+
+// ── Excel import (SPEC-N23 §6) ──
+
+export const FIELD_LABELS: Record<InvoiceField, string> = {
+  direction: "Direction",
+  counterparty_name: "Vendor or customer",
+  invoice_number: "Invoice number",
+  issue_date: "Issue date",
+  due_date: "Due date",
+  currency: "Currency",
+  total: "Total",
+  notes: "Notes",
+};
+
+/** The values the file has. A field the file left empty is missing here, so the form keeps its own. */
+export function parsedValues(fields: Schemas["InvoiceParseFields"]): Partial<InvoiceFormValues> {
+  const result: Partial<InvoiceFormValues> = {};
+  if (fields.direction) result.direction = fields.direction;
+  if (fields.counterparty_name) result.counterparty_name = fields.counterparty_name;
+  if (fields.invoice_number) result.invoice_number = fields.invoice_number;
+  if (fields.issue_date) result.issue_date = fields.issue_date;
+  if (fields.due_date) result.due_date = fields.due_date;
+  if (fields.currency) result.currency = fields.currency.toUpperCase();
+  if (fields.total) result.total = fields.total;
+  if (fields.notes) result.notes = fields.notes;
+  return result;
+}
+
+/**
+ * Fields the file would change that already hold something of the person's: a value that differs
+ * from `baseline` (the empty new form). Without a baseline (an existing invoice) every value counts.
+ */
+export function conflictingFields(
+  values: InvoiceFormValues,
+  parsed: Partial<InvoiceFormValues>,
+  baseline?: InvoiceFormValues,
+): InvoiceField[] {
+  return FIELD_ORDER.filter((name) => {
+    const next = parsed[name];
+    if (next === undefined || next === values[name]) return false;
+    if (name === "total" && values.total && sameDecimal(next, values.total)) return false;
+    return baseline ? values[name] !== baseline[name] : values[name] !== "";
+  });
+}
+
+/** The form after an import; `keep` lists fields that stay as they are. */
+export function applyParsed(
+  values: InvoiceFormValues,
+  parsed: Partial<InvoiceFormValues>,
+  keep: readonly InvoiceField[] = [],
+): InvoiceFormValues {
+  const next = { ...values };
+  for (const name of FIELD_ORDER) {
+    const value = parsed[name];
+    if (value === undefined || keep.includes(name)) continue;
+    (next as Record<InvoiceField, string>)[name] = value;
+  }
+  return next;
+}
+
+const LINE_CODES = new Set(["line_incomplete", "tax2_missing_rate", "lines_after_blank"]);
+
+/** The parse warnings, by the field they belong to (§6). Line warnings go under Total. */
+export function warningsByField(warnings: readonly Schemas["ParseWarningResponse"][]) {
+  const fields: Partial<Record<InvoiceField, string>> = {};
+  const totalNotes: string[] = [];
+  const general: string[] = [];
+  for (const warning of warnings) {
+    const field = FIELD_ORDER.find((name) => name === warning.field);
+    if (LINE_CODES.has(warning.code)) totalNotes.push(warning.message);
+    else if (field) fields[field] = fields[field] ? `${fields[field]} ${warning.message}` : warning.message;
+    else general.push(warning.message);
+  }
+  return { fields, totalNotes, general };
 }
