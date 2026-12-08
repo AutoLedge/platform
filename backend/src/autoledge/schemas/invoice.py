@@ -181,3 +181,6 @@ class InvoicePage(BaseModel):
 class CounterpartyResponse(BaseModel):
     id: uuid.UUID
     name: str
+    # The counterparty's invoices: all of them, or one direction's when the
+    # request asks for a `direction`.
+    invoice_count: int
