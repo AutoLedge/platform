@@ -5,6 +5,7 @@ import PeriodSelector, { type ForecastPeriod } from '@/components/PeriodSelector
 import DashboardIcon from '@/components/DashboardIcon'
 import { ApiError } from '@/lib/api'
 import { formatMoney } from '@/lib/format'
+import { useBusinessCurrency } from '@/queries/businesses'
 import { forecastQuery } from '@/queries/forecast'
 import '@/components/forecast.css'
 
@@ -16,6 +17,7 @@ const attentionItems = [
 
 export default function Overview() {
   const businessId = useParams().businessId!
+  const businessCurrency = useBusinessCurrency(businessId)
   const [period, setPeriod] = useState<ForecastPeriod>(30)
   const forecast = useQuery(forecastQuery(businessId, period))
 
@@ -55,7 +57,7 @@ export default function Overview() {
           ) : (
             <>
               <p className="metric-value">
-                {formatMoney(forecast.data.projected_cash_position, forecast.data.currency)}
+                {formatMoney(forecast.data.projected_cash_position, forecast.data.currency, { businessCurrency })}
               </p>
               <p className="metric-foot">Baseline projected cash position</p>
             </>

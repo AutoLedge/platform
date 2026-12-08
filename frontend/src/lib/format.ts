@@ -1,10 +1,4 @@
-const currencyFormat = new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD', currencyDisplay: 'narrowSymbol' })
 const dateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-
-/** "$4,500.00" — always unsigned. */
-export function formatCurrency(amount: number) {
-  return currencyFormat.format(Math.abs(amount))
-}
 
 /** "Oct 20, 2026" */
 export function formatDate(date: Date) {

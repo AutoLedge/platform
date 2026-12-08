@@ -3,7 +3,7 @@ import { useFetcher, useParams } from 'react-router'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import type { Schemas } from '@/lib/api'
 import { formatDate, formatDateTime, formatMask, formatMoney } from '@/lib/format'
-import { businessQuery } from '@/queries/businesses'
+import { businessQuery, useBusinessCurrency } from '@/queries/businesses'
 import { accountsQuery, plaidItemsQuery } from '@/queries/plaid'
 import PlaidLinkButton from '@/components/PlaidLinkButton'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -205,6 +205,7 @@ function ConnectionStatus({ item, syncing }: { item: PlaidItem; syncing: boolean
 }
 
 function AccountsTable({ accounts, caption }: { accounts: Account[]; caption: string }) {
+  const businessCurrency = useBusinessCurrency(useParams().businessId!)
   if (accounts.length === 0) return <p className="connection-quiet connection-no-accounts">No accounts.</p>
   return (
     <div className="ledger-table-scroll">
@@ -228,7 +229,7 @@ function AccountsTable({ accounts, caption }: { accounts: Account[]; caption: st
               </td>
               <td className="ledger-item connection-type">{account.type}</td>
               <td className="ledger-item ledger-amount align-right">
-                {account.current_balance === null ? '—' : formatMoney(account.current_balance, account.currency)}
+                {account.current_balance === null ? '—' : formatMoney(account.current_balance, account.currency, { businessCurrency })}
               </td>
             </tr>
           ))}

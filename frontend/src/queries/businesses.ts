@@ -27,7 +27,7 @@ export const businessQuery = (id: string) =>
 // businessLoader has already put the business in the cache for every /b/:businessId page, so the
 // hook never suspends there.
 
-/** For components: the business's currency, e.g. "CAD". */
+/** For components: the business's currency, an ISO 4217 code. */
 export function useBusinessCurrency(businessId: string) {
   return useSuspenseQuery(businessQuery(businessId)).data.currency;
 }
