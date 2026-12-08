@@ -34,7 +34,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import File, HTTPException, Query, Response, UploadFile, status
-from sqlalchemy import Select, not_, or_, select, tuple_
+from sqlalchemy import Select, func, not_, or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from autoledge.api.deps import CurrentBusiness, CurrentUser, DbSession, Storage
@@ -45,7 +45,10 @@ from autoledge.models import (
     Invoice,
     InvoiceDirection,
     InvoiceFile,
+    MatchStatus,
+    ReconciliationMatch,
     ReconciliationStatus,
+    User,
 )
 from autoledge.schemas.invoice import (
     InvoiceCreate,
@@ -75,6 +78,13 @@ logger = logging.getLogger(__name__)
 router = business_router(tags=["invoices"])
 
 DUPLICATE_CONSTRAINT = "invoices_business_counterparty_direction_number_key"
+# The frontend matches this text and the code: change neither lightly.
+DUPLICATE_MESSAGE = (
+    "An invoice with this number already exists for this counterparty and direction"
+)
+DUPLICATE_CODE = "duplicate_invoice_number"
+# The columns of DUPLICATE_CONSTRAINT.
+DUPLICATE_KEY = ("business_id", "counterparty_id", "direction", "invoice_number")
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB, the invoice-files bucket's limit too
 DOWNLOAD_SECONDS = 60
@@ -175,12 +185,30 @@ def _not_found() -> HTTPException:
 def _detail(
     db: DbSession, business_id: uuid.UUID, invoice_id: uuid.UUID
 ) -> InvoiceDetail:
-    row = db.execute(_invoices(business_id).where(Invoice.id == invoice_id)).first()
+    """The invoice with its file, its creator's name and its confirmed match
+    count, in one query. Only the detail has these: the list never does."""
+    confirmed_matches = (
+        select(func.count(ReconciliationMatch.id))
+        .where(
+            ReconciliationMatch.invoice_id == Invoice.id,
+            ReconciliationMatch.status == MatchStatus.CONFIRMED,
+        )
+        .scalar_subquery()
+    )
+    row = db.execute(
+        _invoices(business_id)
+        .add_columns(User.full_name, confirmed_matches)
+        .outerjoin(User, User.id == Invoice.created_by)
+        .where(Invoice.id == invoice_id)
+    ).first()
     if row is None:
         raise _not_found()
-    file = row[3]
+    file, creator_name, match_count = row[3], row[4], row[5]
     return InvoiceDetail(
-        **_response(row).model_dump(), file=file_info(file) if file else None
+        **_response(row[:4]).model_dump(),
+        file=file_info(file) if file else None,
+        created_by_name=creator_name if creator_name and creator_name.strip() else None,
+        matched_transaction_count=match_count,
     )
 
 
@@ -199,21 +227,64 @@ def get_invoice_for_update(
     return invoice
 
 
-def _save(db: DbSession, invoice: Invoice) -> None:
-    """Flush the invoice in a savepoint; the duplicate rule becomes 409."""
+def _existing_duplicate(
+    db: DbSession,
+    business_id: uuid.UUID,
+    counterparty_id: uuid.UUID,
+    direction: InvoiceDirection,
+    invoice_number: str,
+    exclude_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    """The id of the other invoice with this counterparty, direction and
+    number, or None when it is gone (deleted since the flush failed)."""
+    query = select(Invoice.id).where(
+        Invoice.business_id == business_id,
+        Invoice.counterparty_id == counterparty_id,
+        Invoice.direction == direction,
+        Invoice.invoice_number == invoice_number,
+    )
+    if exclude_id is not None:
+        query = query.where(Invoice.id != exclude_id)
+    with db.no_autoflush:
+        return db.scalars(query.limit(1)).first()
+
+
+def _save(db: DbSession, invoice: Invoice, changes: dict | None = None) -> None:
+    """Apply `changes` and flush the invoice in a savepoint; the duplicate rule
+    becomes 409, with the existing invoice's id. Create (a new invoice) and
+    update (its changes) both come through here.
+
+    The changes are set inside the savepoint on purpose: begin_nested() first
+    flushes whatever is pending, so a change made before it would be written
+    outside the savepoint, and its failure would leave the session unusable.
+    After the savepoint rolls back the session is clean and can still read."""
+    changes = changes or {}
+    key = (
+        *(changes.get(name, getattr(invoice, name)) for name in DUPLICATE_KEY),
+        invoice.id,  # None for a new invoice
+    )
     try:
         with db.begin_nested():
+            for name, value in changes.items():
+                setattr(invoice, name, value)
             db.add(invoice)
             db.flush()
     except IntegrityError as exc:
         constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
-        if constraint == DUPLICATE_CONSTRAINT:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                detail="An invoice with this number already exists for this "
-                "counterparty and direction",
-            ) from None
-        raise
+        if constraint != DUPLICATE_CONSTRAINT:
+            raise
+        # The savepoint is rolled back; the transaction is still usable.
+        existing_id = _existing_duplicate(db, *key)
+        detail = (
+            {
+                "code": DUPLICATE_CODE,
+                "message": DUPLICATE_MESSAGE,
+                "invoice_id": str(existing_id),
+            }
+            if existing_id
+            else DUPLICATE_MESSAGE
+        )
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=detail) from None
 
 
 def delete_object(
@@ -349,10 +420,8 @@ def update_invoice(
         counterparty = counterparties.get_or_create(
             db, ctx.business.id, changes.pop("counterparty_name")
         )
-        invoice.counterparty_id = counterparty.id
-    for name, value in changes.items():
-        setattr(invoice, name, value)
-    _save(db, invoice)
+        changes["counterparty_id"] = counterparty.id
+    _save(db, invoice, changes)
     db.commit()
     return _detail(db, ctx.business.id, invoice_id)
 

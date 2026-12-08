@@ -67,6 +67,25 @@ def test_email_change_is_copied_to_the_profile(db_session):
     assert db_session.get(User, user.id).email == "changed@example.test"
 
 
+# --- businesses.currency (N25) -----------------------------------------------
+
+
+def test_business_currency_defaults_to_cad(db_session):
+    business = make_business(db_session, make_user(db_session))
+    db_session.refresh(business)
+    assert business.currency == "CAD"
+
+
+@pytest.mark.parametrize("value", ["usd", "US", "USDX", ""])
+def test_business_currency_must_be_three_uppercase_letters(db_session, value):
+    business = make_business(db_session, make_user(db_session))
+    with rejected(db_session, "businesses_currency_check"):
+        db_session.execute(
+            text("update businesses set currency = :c where id = :b"),
+            {"c": value, "b": business.id},
+        )
+
+
 # --- business_memberships ----------------------------------------------------
 
 

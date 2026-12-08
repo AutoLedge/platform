@@ -1,21 +1,19 @@
 import { useEffect, useState } from "react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { counterpartiesQuery, invoicesQuery, type InvoiceFilters } from "@/queries/invoices";
+import { useQuery } from "@tanstack/react-query";
+import { counterpartyQuery } from "@/queries/invoices";
 
 /**
- * The name of the counterparty the list is filtered on. The API has no lookup by id, so it comes
- * from the unfiltered counterparty list, or else from a loaded invoice of that counterparty
- * (every row of a list filtered on it has the name). Neither fetches anything new.
+ * What to call the counterparty the list is filtered on: its name, "Unknown counterparty" when the
+ * API doesn't know it here (a stale or made-up link), or undefined while it loads.
  */
-export function useCounterpartyName(businessId: string, filters: InvoiceFilters): string | undefined {
-  const id = filters.counterparty_id;
-  const { data: counterparties } = useQuery({ ...counterpartiesQuery(businessId, ""), enabled: Boolean(id) });
-  const { data: invoices } = useInfiniteQuery({ ...invoicesQuery(businessId, filters), enabled: false });
-  if (!id) return undefined;
-  return (
-    counterparties?.find((c) => c.id === id)?.name ??
-    invoices?.pages.flatMap((page) => page.items).find((invoice) => invoice.counterparty_id === id)?.counterparty_name
-  );
+export function useCounterpartyLabel(businessId: string, counterpartyId: string | undefined): string | undefined {
+  const { data, isError } = useQuery({
+    ...counterpartyQuery(businessId, counterpartyId ?? ""),
+    enabled: Boolean(counterpartyId),
+  });
+  if (!counterpartyId) return undefined;
+  if (isError) return "Unknown counterparty";
+  return data?.name;
 }
 
 /** `value`, once it has stopped changing for `delay` ms (search-as-you-type without a request per key). */

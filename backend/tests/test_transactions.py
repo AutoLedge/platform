@@ -2,12 +2,13 @@
 and the reconciliation fields and filter added in N21.6."""
 
 import datetime as dt
+import uuid
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, select
 
-from autoledge.models import InvoiceDirection, MatchStatus
+from autoledge.models import Invoice, InvoiceDirection, MatchStatus
 from tests.factories import (
     add_member,
     make_business,
@@ -315,3 +316,127 @@ def test_a_constant_number_of_queries(client, db_session, url, auth, dataset, bu
         return len(statements)
 
     assert count({"reconciliation": "partial"}) == count({})
+
+
+# --- invoice_id filter (N26) --------------------------------------------------
+
+
+@pytest.fixture
+def split(db_session, business, accounts, dataset):
+    """An invoice paid by three transactions over both accounts, plus a
+    rejected one and one it would only be suggested for (nothing stored)."""
+    chequing, visa = accounts
+    paid = invoice(db_session, business, "SPLIT", total="300.00")
+
+    def txn(description, day, account, **kw):
+        return make_transaction(
+            db_session,
+            account,
+            description=description,
+            date=dt.date(2026, 11, day),
+            **kw,
+        )
+
+    for description, day, account in (
+        ("Split part A", 8, chequing),
+        ("Split part B", 9, visa),
+        ("Split part C", 10, chequing),
+    ):
+        # Each 100.00 transaction pays 100.00 of it: each one is matched.
+        make_match(
+            db_session, paid, txn(description, day, account), amount=Decimal("100.00")
+        )
+    make_match(
+        db_session,
+        paid,
+        txn("Split rejected", 11, chequing),
+        status=MatchStatus.REJECTED,
+    )
+    txn("Split suggestion only", 12, chequing, amount=Decimal("300.00"))
+    db_session.flush()
+    return paid
+
+
+def by_invoice(client, url, auth, invoice_id, **params):
+    return descriptions(
+        client.get(url, headers=auth, params={"invoice_id": str(invoice_id)} | params)
+    )
+
+
+def test_invoice_filter_keeps_its_confirmed_transactions_newest_first(
+    client, url, auth, split
+):
+    assert by_invoice(client, url, auth, split.id) == [
+        "Split part C",
+        "Split part B",
+        "Split part A",
+    ]
+
+
+def test_invoice_filter_with_one_confirmed_match(
+    client, db_session, url, auth, dataset
+):
+    p1 = db_session.scalars(select(Invoice).where(Invoice.invoice_number == "P1")).one()
+    assert by_invoice(client, url, auth, p1.id) == ["Hardware store"]
+    # P4 only has a rejected decision.
+    p4 = db_session.scalars(select(Invoice).where(Invoice.invoice_number == "P4")).one()
+    assert by_invoice(client, url, auth, p4.id) == []
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"q": "part b"}, ["Split part B"]),
+        ({"from": "2026-11-09", "to": "2026-11-09"}, ["Split part B"]),
+        ({"pending": "true"}, []),
+        (
+            {"reconciliation": "matched"},
+            ["Split part C", "Split part B", "Split part A"],
+        ),
+        ({"reconciliation": "partial"}, []),
+    ],
+)
+def test_invoice_filter_combines_with_the_others(
+    client, url, auth, split, params, expected
+):
+    assert by_invoice(client, url, auth, split.id, **params) == expected
+
+
+def test_invoice_filter_combines_with_the_account(client, url, auth, split, accounts):
+    params = {"account_id": str(accounts[0].id)}
+    assert by_invoice(client, url, auth, split.id, **params) == [
+        "Split part C",
+        "Split part A",
+    ]
+
+
+def test_invoice_filter_pages(client, url, auth, split):
+    params = {"invoice_id": str(split.id), "limit": 2}
+    first = client.get(url, headers=auth, params=params).json()
+    second = client.get(
+        url, headers=auth, params=params | {"cursor": first["next_cursor"]}
+    ).json()
+    assert [i["description"] for i in first["items"] + second["items"]] == [
+        "Split part C",
+        "Split part B",
+        "Split part A",
+    ]
+    assert second["next_cursor"] is None
+
+
+def test_invoice_filter_of_another_business_or_unknown_invoice_is_empty(
+    client, db_session, url, auth, dataset
+):
+    other = make_business(db_session, make_user(db_session))
+    account = make_financial_account(db_session, other)
+    theirs = invoice(db_session, other, "THEIRS")
+    make_match(db_session, theirs, make_transaction(db_session, account))
+    for invoice_id in (theirs.id, uuid.uuid4()):
+        response = client.get(url, headers=auth, params={"invoice_id": str(invoice_id)})
+        assert response.status_code == 200
+        assert response.json() == {"items": [], "next_cursor": None}
+
+
+def test_invoice_filter_bad_id_is_422(client, url, auth):
+    response = client.get(url, headers=auth, params={"invoice_id": "not-a-uuid"})
+    assert response.status_code == 422

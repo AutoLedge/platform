@@ -33,6 +33,10 @@ class Business(TimestampMixin, Base):
         server_default=func.gen_random_uuid(),
     )
     name: Mapped[str] = mapped_column(Text)
+    # The currency amounts are shown in (ISO 4217 code). Display and defaults
+    # only: invoices and transactions keep their own currency, nothing is
+    # converted when it changes.
+    currency: Mapped[str] = mapped_column(Text, server_default="CAD")
 
     memberships: Mapped[list["BusinessMembership"]] = relationship(
         back_populates="business",
@@ -48,8 +52,13 @@ class Business(TimestampMixin, Base):
         passive_deletes="all",
     )
 
+    __table_args__ = (
+        # Three uppercase letters → businesses_currency_check.
+        CheckConstraint("currency ~ '^[A-Z]{3}$'", name="currency"),
+    )
+
     def __repr__(self) -> str:
-        return f"<Business id={self.id} name={self.name!r}>"
+        return f"<Business id={self.id} name={self.name!r} currency={self.currency}>"
 
 
 class BusinessMembership(TimestampMixin, Base):

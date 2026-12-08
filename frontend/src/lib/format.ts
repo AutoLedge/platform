@@ -1,10 +1,4 @@
-const currencyFormat = new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD', currencyDisplay: 'narrowSymbol' })
 const dateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-
-/** "$4,500.00" — always unsigned. */
-export function formatCurrency(amount: number) {
-  return currencyFormat.format(Math.abs(amount))
-}
 
 /** "Oct 20, 2026" */
 export function formatDate(date: Date) {
@@ -26,14 +20,19 @@ export function formatDateTime(value: string) {
 }
 
 /**
- * The business's own currency. The API has no business currency yet; Transactions assumes CAD too.
+ * The locale money is written in follows the business currency, so its own currency is the plain
+ * symbol: en-CA writes CAD as "$" and USD as "US$", en-US the other way round. Any other business
+ * currency uses international English (en-001), where no dollar is plain ("US$", "CA$", "A$").
+ * Without a business currency, and for number-only output, it's en-CA.
  */
-export const BUSINESS_CURRENCY = 'CAD'
+const MONEY_LOCALE: Record<string, string> = { CAD: 'en-CA', USD: 'en-US', GBP: 'en-GB', EUR: 'en-IE' }
+const OTHER_BUSINESS_LOCALE = 'en-001'
 
 /**
  * Formats an API decimal string for display only (never for arithmetic). With a currency
  * it's "$1,234.50"; without one, just "1,234.50". `unsigned` drops the sign.
- * With `businessCurrency`, other currencies say which dollar they are: "US$45.00", "€12.00".
+ * With `businessCurrency`, the business's own currency is plain ("$1,234.50") and others say which
+ * they are: "US$45.00", "CA$12.00", "€12.00".
  */
 export function formatMoney(
   value: string,
@@ -43,8 +42,9 @@ export function formatMoney(
   const amount = Number(unsigned ? value.replace(/^[-+]/, '') : value)
   if (currency) {
     const currencyDisplay = businessCurrency && currency !== businessCurrency ? 'symbol' : 'narrowSymbol'
+    const locale = businessCurrency ? (MONEY_LOCALE[businessCurrency] ?? OTHER_BUSINESS_LOCALE) : 'en-CA'
     try {
-      return new Intl.NumberFormat('en-CA', { style: 'currency', currency, currencyDisplay }).format(amount)
+      return new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay }).format(amount)
     } catch {
       // Not a code Intl knows: fall through and show the code beside the number.
       return `${new Intl.NumberFormat('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)} ${currency}`
@@ -54,8 +54,8 @@ export function formatMoney(
 }
 
 /** An invoice amount in its own currency: "$860.38" in the business currency, "US$45.00" otherwise. */
-export function formatInvoiceMoney(value: string, currency: string) {
-  return formatMoney(value, currency, { businessCurrency: BUSINESS_CURRENCY })
+export function formatInvoiceMoney(value: string, currency: string, businessCurrency: string) {
+  return formatMoney(value, currency, { businessCurrency })
 }
 
 /** "Chequing ••4821", or just the name when there is no mask. */

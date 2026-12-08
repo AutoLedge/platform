@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { Schemas } from "@/lib/api";
 import { formatAccount, formatMoney, formatShortDate, parseLocalDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useBusinessCurrency } from "@/queries/businesses";
 import { transactionsQuery, type TransactionFilters } from "@/queries/transactions";
 import type { transactionsLoader } from "@/routes/transactions/transactions-loaders";
 
@@ -153,7 +154,8 @@ function TransactionTable({ businessId, filters }: { businessId: string; filters
   );
   const rows = data.pages.flatMap((page) => page.items);
   const filtered = Object.keys(filters).length > 0;
-  const allCad = rows.length > 0 && rows.every((row) => row.currency === "CAD");
+  const businessCurrency = useBusinessCurrency(businessId);
+  const allInBusinessCurrency = rows.length > 0 && rows.every((row) => row.currency === businessCurrency);
 
   // "All" tab: loaded pending rows first under PENDING, the rest under CLEARED (SPEC → Pending).
   const pendingRows = filters.pending === undefined ? rows.filter((row) => row.pending) : [];
@@ -165,7 +167,11 @@ function TransactionTable({ businessId, filters }: { businessId: string; filters
   return (
     <TableCard
       pending={filters.pending}
-      aside={allCad && <span className="pr-2 text-xs text-muted-foreground">All amounts in CAD</span>}
+      aside={
+        allInBusinessCurrency && (
+          <span className="pr-2 text-xs text-muted-foreground">All amounts in {businessCurrency}</span>
+        )
+      }
     >
       {rows.length === 0 ? (
         filtered ? (
@@ -214,11 +220,11 @@ function TransactionTable({ businessId, filters }: { businessId: string; filters
           <TableBody>
             {grouped && <GroupHeader>{`Pending · ${pendingRows.length}`}</GroupHeader>}
             {pendingRows.map((transaction) => (
-              <TransactionRow key={transaction.id} transaction={transaction} />
+              <TransactionRow key={transaction.id} transaction={transaction} businessCurrency={businessCurrency} />
             ))}
             {grouped && clearedRows.length > 0 && <GroupHeader>Cleared</GroupHeader>}
             {clearedRows.map((transaction) => (
-              <TransactionRow key={transaction.id} transaction={transaction} />
+              <TransactionRow key={transaction.id} transaction={transaction} businessCurrency={businessCurrency} />
             ))}
           </TableBody>
         </Table>
@@ -256,10 +262,10 @@ function GroupHeader({ children }: { children: string }) {
   );
 }
 
-function TransactionRow({ transaction }: { transaction: Transaction }) {
+function TransactionRow({ transaction, businessCurrency }: { transaction: Transaction; businessCurrency: string }) {
   // Plaid's sign: positive is money out of the account, negative is money in.
   const outflow = !transaction.amount.startsWith("-");
-  const amount = formatMoney(transaction.amount, transaction.currency, { unsigned: true });
+  const amount = formatMoney(transaction.amount, transaction.currency, { unsigned: true, businessCurrency });
   const category = formatCategory(transaction.category);
   const pending = transaction.pending;
 

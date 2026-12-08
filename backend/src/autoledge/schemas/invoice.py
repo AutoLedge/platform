@@ -167,6 +167,11 @@ class InvoiceResponse(BaseModel):
 
 class InvoiceDetail(InvoiceResponse):
     file: InvoiceFileInfo | None
+    # The creator's profile name; null when unknown, the user is gone or the
+    # profile has no name.
+    created_by_name: str | None
+    # Confirmed matches only (rejected decisions don't count).
+    matched_transaction_count: int
 
 
 class InvoicePage(BaseModel):
@@ -181,3 +186,6 @@ class InvoicePage(BaseModel):
 class CounterpartyResponse(BaseModel):
     id: uuid.UUID
     name: str
+    # The counterparty's invoices: all of them, or one direction's when the
+    # request asks for a `direction`.
+    invoice_count: int

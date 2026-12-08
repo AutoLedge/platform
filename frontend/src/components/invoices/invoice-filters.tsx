@@ -21,7 +21,7 @@ import { INVOICE_DATE_PRESETS } from "@/lib/date-ranges";
 import { cn } from "@/lib/utils";
 import { counterpartiesQuery, type InvoiceFilters } from "@/queries/invoices";
 import { reconciliationSummaryQuery } from "@/queries/reconciliation";
-import { useCounterpartyName, useDebouncedValue } from "./invoice-hooks";
+import { useCounterpartyLabel, useDebouncedValue } from "./invoice-hooks";
 
 const PAGE = "invoices";
 
@@ -33,7 +33,7 @@ function CounterpartyFilter({ businessId, filters }: { businessId: string; filte
   const [text, setText] = useState("");
   const q = useDebouncedValue(text.trim().slice(0, 100));
   const selectedId = filters.counterparty_id;
-  const selectedName = useCounterpartyName(businessId, filters);
+  const selectedName = useCounterpartyLabel(businessId, selectedId);
   const { data: counterparties, isPending, isError } = useQuery({
     ...counterpartiesQuery(businessId, q),
     enabled: open,

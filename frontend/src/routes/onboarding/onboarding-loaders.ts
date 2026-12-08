@@ -1,5 +1,6 @@
 import { redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { ApiError, apiErrorMessage, apiFetch, type Schemas } from "@/lib/api";
+import { isSupportedCurrency } from "@/lib/currencies";
 import { queryClient } from "@/lib/query-client";
 import { businessKeys, businessQuery } from "@/queries/businesses";
 import { plaidItemsQuery } from "@/queries/plaid";
@@ -14,13 +15,16 @@ function nextStep(request: Request): "accounts" | "review" {
   return new URL(request.url).searchParams.get("next") === "review" ? "review" : "accounts";
 }
 
-async function readNameForm(request: Request) {
+async function readBusinessForm(request: Request) {
   const form = await request.formData();
   return {
     name: String(form.get("name") ?? "").trim(),
+    currency: String(form.get("currency") ?? ""),
     exit: form.get("intent") === "exit",
   };
 }
+
+const CURRENCY_ERROR = "Choose a currency";
 
 /** Client validation already ran; this repeats it so a bad submit never reaches the API. */
 function invalidName(name: string): string | null {
@@ -46,15 +50,17 @@ export async function onboardingBanksLoader({ params }: LoaderFunctionArgs) {
 
 // Step 1, create mode: the only place onboarding creates a business.
 export async function createBusinessAction({ request }: ActionFunctionArgs) {
-  const { name, exit } = await readNameForm(request);
+  const { name, currency, exit } = await readBusinessForm(request);
   const error = invalidName(name);
   if (error) return { error };
+  // Only the step's own list: a new business can't start in a currency the screens don't offer.
+  if (!isSupportedCurrency(currency)) return { error: CURRENCY_ERROR };
 
   let business: Schemas["BusinessResponse"];
   try {
     business = await apiFetch<Schemas["BusinessResponse"]>("/businesses", {
       method: "POST",
-      json: { name } satisfies Schemas["BusinessCreate"],
+      json: { name, currency } satisfies Schemas["BusinessCreate"],
     });
   } catch (error) {
     // Validation problems stay on the page; anything else goes to the error page.
@@ -66,24 +72,31 @@ export async function createBusinessAction({ request }: ActionFunctionArgs) {
   throw redirect(exit ? `/b/${business.id}` : `/b/${business.id}/onboarding/accounts`);
 }
 
-// Step 1, edit mode: rename only when the name changed.
+// Step 1, edit mode: sends only what changed (name, currency or both), and nothing when neither did.
 export async function updateBusinessAction({ request, params }: ActionFunctionArgs) {
   const businessId = params.businessId!;
-  const { name, exit } = await readNameForm(request);
+  const { name, currency, exit } = await readBusinessForm(request);
   const error = invalidName(name);
   if (error) return { error };
 
   const current = await queryClient.ensureQueryData(businessQuery(businessId));
-  if (name !== current.name) {
+  // The list, or the business's own currency when it is outside the list (the select offers it too).
+  if (!isSupportedCurrency(currency) && currency !== current.currency) return { error: CURRENCY_ERROR };
+
+  const patch: Schemas["BusinessUpdate"] = {};
+  if (name !== current.name) patch.name = name;
+  if (currency !== current.currency) patch.currency = currency;
+  if (Object.keys(patch).length > 0) {
     try {
       await apiFetch<Schemas["BusinessResponse"]>(`/businesses/${encodeURIComponent(businessId)}`, {
         method: "PATCH",
-        json: { name } satisfies Schemas["BusinessUpdate"],
+        json: patch,
       });
     } catch (error) {
       if (error instanceof ApiError && error.status === 422) return { error: apiErrorMessage(error) };
       throw error;
     }
+    // Every page shows money against the business currency: they all pick up the change.
     await queryClient.invalidateQueries({ queryKey: businessKeys.all });
   }
 

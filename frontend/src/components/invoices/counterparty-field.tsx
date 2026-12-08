@@ -3,8 +3,9 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { PlusIcon } from "lucide-react";
-import { counterpartiesQuery } from "@/queries/invoices";
+import type { Schemas } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { counterpartiesQuery } from "@/queries/invoices";
 import type { FieldControlProps } from "./form-field";
 import { useDebouncedValue } from "./invoice-hooks";
 import { fieldControlClass } from "./form-styles";
@@ -25,23 +26,31 @@ function Highlighted({ name, text }: { name: string; text: string }) {
   );
 }
 
+/** "1 invoice", "3 invoices", "0 invoices". */
+function invoiceCount(count: number) {
+  return `${count} ${count === 1 ? "invoice" : "invoices"}`;
+}
+
 export function CounterpartyField({
   businessId,
   control,
   party,
+  direction,
   value,
   onChange,
 }: {
   businessId: string;
   control: FieldControlProps;
   party: "vendor" | "customer";
+  /** The form's direction: each suggestion counts that direction's invoices. */
+  direction: Schemas["InvoiceDirection"];
   value: string;
   onChange: (value: string) => void;
 }) {
   const text = value.trim();
   const q = useDebouncedValue(text.slice(0, 100));
   const { data: counterparties = [], isError } = useQuery({
-    ...counterpartiesQuery(businessId, q),
+    ...counterpartiesQuery(businessId, q, direction),
     placeholderData: keepPreviousData,
   });
   // The server reuses a counterparty with the same normalised name, so an exact match needs no "Add".
@@ -74,8 +83,11 @@ export function CounterpartyField({
                   </Autocomplete.GroupLabel>
                   {counterparties.map((counterparty) => (
                     <Autocomplete.Item key={counterparty.id} value={counterparty.name} className={itemClass}>
-                      <span className="truncate" title={counterparty.name}>
+                      <span className="min-w-0 flex-1 truncate" title={counterparty.name}>
                         <Highlighted name={counterparty.name} text={text} />
+                      </span>
+                      <span className="flex-none text-xs text-muted-foreground tabular-nums">
+                        {invoiceCount(counterparty.invoice_count)}
                       </span>
                     </Autocomplete.Item>
                   ))}

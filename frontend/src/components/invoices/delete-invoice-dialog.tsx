@@ -15,6 +15,8 @@ import {
 } from "@/components/ui/dialog";
 import type { Schemas } from "@/lib/api";
 import { formatInvoiceMoney } from "@/lib/format";
+import { useBusinessCurrency } from "@/queries/businesses";
+import { invoiceTransactionsPath } from "@/queries/transactions";
 import type { DeleteInvoiceResult } from "./invoice-form-model";
 
 type DeletableInvoice = Pick<
@@ -37,6 +39,7 @@ export function DeleteInvoiceDialog({
   onDeleted?: () => void;
 }) {
   const fetcher = useFetcher<DeleteInvoiceResult>();
+  const businessCurrency = useBusinessCurrency(businessId);
   const cancel = useRef<HTMLButtonElement>(null);
   const deleting = fetcher.state !== "idle";
 
@@ -66,7 +69,7 @@ export function DeleteInvoiceDialog({
     });
   }
 
-  const transactions = `/b/${businessId}/transactions?${new URLSearchParams({ q: invoice.counterparty_name })}`;
+  const transactions = invoiceTransactionsPath(businessId, invoice.id);
 
   return (
     <Dialog
@@ -80,7 +83,7 @@ export function DeleteInvoiceDialog({
             <DialogHeader>
               <DialogTitle>{refused}</DialogTitle>
               <DialogDescription>
-                {invoice.invoice_number} has {formatInvoiceMoney(invoice.amount_matched, invoice.currency)} matched to a
+                {invoice.invoice_number} has {formatInvoiceMoney(invoice.amount_matched, invoice.currency, businessCurrency)} matched to a
                 bank transaction. Deleting it would leave that payment without an invoice.
               </DialogDescription>
             </DialogHeader>
@@ -91,7 +94,7 @@ export function DeleteInvoiceDialog({
             </ol>
             <DialogFooter>
               <DialogClose render={<Button variant="outline" ref={cancel} />}>Close</DialogClose>
-              {/* Search by counterparty: Transactions can't search invoice numbers yet (N24). */}
+              {/* Transactions filtered to this invoice's confirmed payments. */}
               <Button render={<Link to={transactions} />} nativeButton={false}>
                 View in Transactions
               </Button>
@@ -102,7 +105,7 @@ export function DeleteInvoiceDialog({
             <DialogHeader>
               <DialogTitle>Delete invoice {invoice.invoice_number}?</DialogTitle>
               <DialogDescription>
-                {invoice.counterparty_name} · {formatInvoiceMoney(invoice.total, invoice.currency)}. The invoice and its
+                {invoice.counterparty_name} · {formatInvoiceMoney(invoice.total, invoice.currency, businessCurrency)}. The invoice and its
                 attached file are removed for good. This can't be undone.
               </DialogDescription>
             </DialogHeader>

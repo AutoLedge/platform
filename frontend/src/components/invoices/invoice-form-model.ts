@@ -40,12 +40,12 @@ export type InvoiceActionData = {
   saved?: true;
   /** Saved, but the file upload failed: the sheet becomes (or stays) this invoice's edit sheet. */
   attachFailed?: { invoiceId: string };
+  /** The invoice that already has this number (a duplicate refusal), when the API names it. */
+  duplicateInvoiceId?: string;
 };
 
 /** What the delete action returns: gone, or the server's 409 text (the invoice is matched). */
 export type DeleteInvoiceResult = { deleted: true } | { refused: string };
-
-export const CURRENCIES = ["CAD", "USD", "EUR", "GBP"] as const;
 
 export const LIMITS = { counterparty_name: 200, invoice_number: 100, notes: 2000 } as const;
 
@@ -53,16 +53,19 @@ export const TOTAL_MESSAGE = "Use at most 2 decimal places. The total must also 
 export const DUE_BEFORE_ISSUE_MESSAGE = "Due date can't be before the issue date.";
 export const DUPLICATE_MESSAGE = "An invoice with this number already exists for this counterparty and direction.";
 
-export const emptyInvoiceValues: InvoiceFormValues = {
-  direction: "payable",
-  counterparty_name: "",
-  invoice_number: "",
-  issue_date: "",
-  due_date: "",
-  currency: "CAD",
-  total: "",
-  notes: "",
-};
+/** A new invoice's form: empty, in the business currency. */
+export function emptyInvoiceValues(businessCurrency: string): InvoiceFormValues {
+  return {
+    direction: "payable",
+    counterparty_name: "",
+    invoice_number: "",
+    issue_date: "",
+    due_date: "",
+    currency: businessCurrency,
+    total: "",
+    notes: "",
+  };
+}
 
 export function valuesFromInvoice(invoice: Schemas["InvoiceDetail"]): InvoiceFormValues {
   return {

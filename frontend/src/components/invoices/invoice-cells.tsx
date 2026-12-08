@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import type { Schemas } from "@/lib/api";
 import { daysOverdue } from "@/lib/date-ranges";
 import { formatInvoiceMoney as money, formatShortDate, parseLocalDate } from "@/lib/format";
+import { useBusinessCurrency } from "@/queries/businesses";
 import { startDownload } from "./invoice-file-actions";
 
 type Invoice = Schemas["InvoiceResponse"];
@@ -75,6 +76,7 @@ export function StatusCell({
   invoice: Pick<Invoice, "reconciliation_status" | "remaining" | "currency">;
   remaining?: boolean;
 }) {
+  const businessCurrency = useBusinessCurrency(useParams().businessId!);
   switch (invoice.reconciliation_status) {
     case "unmatched":
       return (
@@ -97,7 +99,7 @@ export function StatusCell({
           <Badge className="rounded-xs bg-surface-hover text-foreground">Partial</Badge>
           {remaining && (
             <span className="truncate text-xs text-muted-foreground">
-              {money(invoice.remaining, invoice.currency)} left
+              {money(invoice.remaining, invoice.currency, businessCurrency)} left
             </span>
           )}
         </span>

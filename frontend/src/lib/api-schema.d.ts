@@ -109,7 +109,9 @@ export interface paths {
         head?: never;
         /**
          * Update Business
-         * @description Rename the business. Owner only: members get 403, non-members 404.
+         * @description Change the name, the currency or both: only the fields sent. Owner
+         *     only: members get 403, non-members 404. A new currency changes display
+         *     and defaults only; nothing already stored is converted.
          */
         patch: operations["update_business_businesses__business_id__patch"];
         trace?: never;
@@ -238,7 +240,9 @@ export interface paths {
          *
          *     `from` / `to` are inclusive dates; `q` is a case-insensitive substring of
          *     the description or merchant name; `reconciliation` is a reconciliation
-         *     status, or `pending`. Pass `next_cursor` back as `cursor` for the next
+         *     status, or `pending`; `invoice_id` keeps the transactions confirmed as
+         *     paying that invoice (an unknown or another business's invoice gives an
+         *     empty page, not a 404). Pass `next_cursor` back as `cursor` for the next
          *     page.
          */
         get: operations["list_transactions_businesses__business_id__transactions_get"];
@@ -392,6 +396,27 @@ export interface paths {
          *     ignoring case, accents, punctuation and legal forms ("Ltd", "Inc").
          */
         get: operations["list_counterparties_businesses__business_id__counterparties_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/counterparties/{counterparty_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Counterparty
+         * @description One counterparty of this business. Another business's or an unknown id
+         *     is a 404.
+         */
+        get: operations["get_counterparty_businesses__business_id__counterparties__counterparty_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -635,6 +660,11 @@ export interface components {
         BusinessCreate: {
             /** Name */
             name: string;
+            /**
+             * Currency
+             * @default CAD
+             */
+            currency: string;
         };
         /**
          * BusinessResponse
@@ -648,16 +678,22 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Currency */
+            currency: string;
             role: components["schemas"]["MembershipRole"];
         };
         /**
          * BusinessUpdate
-         * @description Body of PATCH /businesses/{business_id}: rename. Same name rules as
-         *     creation. Unknown fields (role, id, owner_id) are rejected with 422.
+         * @description Body of PATCH /businesses/{business_id}: change the name, the currency,
+         *     or both. Only the fields sent change; at least one is required, and null
+         *     is not a value. Same rules as creation. Unknown fields (role, id,
+         *     owner_id) are rejected with 422.
          */
         BusinessUpdate: {
             /** Name */
-            name: string;
+            name?: string | null;
+            /** Currency */
+            currency?: string | null;
         };
         /** CounterpartyResponse */
         CounterpartyResponse: {
@@ -668,6 +704,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Invoice Count */
+            invoice_count: number;
         };
         /**
          * CurrencyAmounts
@@ -835,6 +873,10 @@ export interface components {
              */
             updated_at: string;
             file: components["schemas"]["InvoiceFileInfo"] | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /** Matched Transaction Count */
+            matched_transaction_count: number;
         };
         /**
          * InvoiceDirection
@@ -1888,6 +1930,7 @@ export interface operations {
                 pending?: boolean | null;
                 reconciliation?: components["schemas"]["ReconciliationFilter"] | null;
                 q?: string | null;
+                invoice_id?: string | null;
                 limit?: number;
                 cursor?: string | null;
             };
@@ -2282,6 +2325,8 @@ export interface operations {
             query?: {
                 q?: string | null;
                 limit?: number;
+                /** @description Count only this direction's invoices */
+                direction?: components["schemas"]["InvoiceDirection"] | null;
             };
             header?: never;
             path: {
@@ -2298,6 +2343,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CounterpartyResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_counterparty_businesses__business_id__counterparties__counterparty_id__get: {
+        parameters: {
+            query?: {
+                /** @description Count only this direction's invoices */
+                direction?: components["schemas"]["InvoiceDirection"] | null;
+            };
+            header?: never;
+            path: {
+                counterparty_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CounterpartyResponse"];
                 };
             };
             /** @description Validation Error */

@@ -1,7 +1,9 @@
 import { Suspense } from "react";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { XIcon } from "lucide-react";
 import { DateFilter, FilterButtonContent, StatusTabLinks, TableSearch } from "@/components/filters/filter-controls";
-import { filterButtonClass } from "@/components/filters/filter-styles";
+import { activeFilterClass, filterButtonClass } from "@/components/filters/filter-styles";
 import { useFilterUrl } from "@/components/filters/filter-url";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DATE_PRESETS } from "@/lib/date-ranges";
 import { formatAccount } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { invoiceQuery } from "@/queries/invoices";
 import { accountsQuery } from "@/queries/plaid";
 import type { TransactionFilters } from "@/queries/transactions";
 
@@ -73,12 +76,60 @@ export function StatusTabs({ pending }: { pending: TransactionFilters["pending"]
   );
 }
 
-/** Filter row: search, Date, spacer, Accounts. One horizontally scrolling row on tablet. */
+// ── Invoice → invoice_id (from an invoice's "View in Transactions") ──
+
+/** "Invoice INV-1 · Acme Ltd", removable. Removing it keeps every other filter. */
+function InvoiceChip({ businessId, invoiceId }: { businessId: string; invoiceId: string }) {
+  const { href } = useFilterUrl(PAGE);
+  // Not Suspense: an unknown or stale id (404) still shows a chip that can be removed.
+  const { data: invoice } = useQuery(invoiceQuery(businessId, invoiceId));
+  const label = invoice ? `Invoice ${invoice.invoice_number} · ${invoice.counterparty_name}` : "Invoice";
+  return (
+    <Button
+      variant="outline"
+      size="lg"
+      className={cn(filterButtonClass, activeFilterClass, "max-w-[320px]")}
+      render={<Link to={href({ invoice_id: undefined })} aria-label={`Remove the filter: ${label}`} />}
+      nativeButton={false}
+    >
+      <span className="truncate">{label}</span>
+      <XIcon aria-hidden="true" />
+    </Button>
+  );
+}
+
+/**
+ * Filter row: search, Date, the invoice chip, Reset, spacer, Accounts. One horizontally scrolling
+ * row on tablet. Reset clears every filter but keeps the status tab, as on Invoices.
+ */
 export function FilterRow({ filters, businessId }: { filters: TransactionFilters; businessId: string }) {
+  const { href } = useFilterUrl(PAGE);
+  const filtered = Boolean(filters.q || filters.from || filters.to || filters.account_id || filters.invoice_id);
   return (
     <div className="flex flex-wrap items-center gap-2 md:max-lg:-mx-1 md:max-lg:flex-nowrap md:max-lg:overflow-x-auto md:max-lg:px-1 md:max-lg:py-1">
       <TableSearch page={PAGE} q={filters.q} placeholder="Search transactions" label="Search transactions" />
       <DateFilter page={PAGE} label="Date" from={filters.from} to={filters.to} presets={DATE_PRESETS} />
+      {filters.invoice_id && <InvoiceChip businessId={businessId} invoiceId={filters.invoice_id} />}
+      {filtered && (
+        <Button
+          variant="link"
+          className="px-2 underline"
+          render={
+            <Link
+              to={href({
+                q: undefined,
+                from: undefined,
+                to: undefined,
+                account_id: undefined,
+                invoice_id: undefined,
+              })}
+            />
+          }
+          nativeButton={false}
+        >
+          Reset
+        </Button>
+      )}
       <span className="flex-1" />
       <Suspense fallback={<Skeleton className={cn(filterButtonClass, "w-[200px]")} aria-label="Loading accounts" />}>
         <AccountsFilter businessId={businessId} accountId={filters.account_id} />

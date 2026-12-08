@@ -1,6 +1,6 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { queryClient } from "@/lib/query-client";
-import { counterpartiesQuery, invoicesQuery, parseInvoiceFilters } from "@/queries/invoices";
+import { counterpartyQuery, invoicesQuery, parseInvoiceFilters } from "@/queries/invoices";
 import { reconciliationSummaryQuery } from "@/queries/reconciliation";
 
 // `/b/:businessId/invoices` (and its child routes, which keep the list behind the sheet).
@@ -14,8 +14,8 @@ export function invoicesLoader({ request, params }: LoaderFunctionArgs) {
   const invalidRange = Boolean(filters.from && filters.to && filters.from > filters.to);
 
   void queryClient.prefetchQuery(reconciliationSummaryQuery(businessId));
-  // The counterparty list resolves the filter button's name.
-  if (filters.counterparty_id) void queryClient.prefetchQuery(counterpartiesQuery(businessId, ""));
+  // The filter button's label. A 404 (stale link) is shown as "Unknown counterparty" by the page.
+  if (filters.counterparty_id) void queryClient.prefetchQuery(counterpartyQuery(businessId, filters.counterparty_id));
   if (!invalidRange) void queryClient.prefetchInfiniteQuery(invoicesQuery(businessId, filters));
   return { filters, invalidRange };
 }

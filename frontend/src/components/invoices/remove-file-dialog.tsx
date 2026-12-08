@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,6 +13,7 @@ import {
 import { toast } from "@/components/ui/toast";
 import { queryClient } from "@/lib/query-client";
 import { removeInvoiceFile, type FileProblem } from "@/queries/invoice-files";
+import { invoiceQuery } from "@/queries/invoices";
 import { describeFileError } from "./invoice-file-actions";
 
 /** "Remove the file from INV-…?" (SPEC-N23 §6). The invoice stays; only its file is deleted. */
@@ -28,6 +30,13 @@ export function RemoveFileDialog({
 }) {
   const [removing, setRemoving] = useState(false);
   const [problem, setProblem] = useState<FileProblem | null>(null);
+  // From the row menu there's no file name to hand: read it from the invoice once the dialog opens.
+  // Until it arrives (or if it can't), the wording stays "The file".
+  const { data: detail } = useQuery({
+    ...invoiceQuery(businessId, invoice.id),
+    enabled: open && !invoice.fileName,
+  });
+  const fileName = invoice.fileName ?? detail?.file?.filename;
 
   async function remove() {
     setRemoving(true);
@@ -49,7 +58,7 @@ export function RemoveFileDialog({
         <DialogHeader>
           <DialogTitle>Remove the file from {invoice.invoice_number}?</DialogTitle>
           <DialogDescription>
-            {invoice.fileName ?? "The file"} will be deleted. The invoice itself isn't affected, and you can attach a
+            {fileName ?? "The file"} will be deleted. The invoice itself isn't affected, and you can attach a
             file again later.
           </DialogDescription>
         </DialogHeader>

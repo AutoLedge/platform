@@ -17,8 +17,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Schemas } from "@/lib/api";
+import { currencyOptions } from "@/lib/currencies";
 import { formatInvoiceMoney as money } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useBusinessCurrency } from "@/queries/businesses";
+import { invoiceTransactionsPath } from "@/queries/transactions";
 import { CounterpartyField } from "./counterparty-field";
 import { DateField } from "./date-field";
 import { FileDropzone } from "./file-dropzone";
@@ -26,7 +29,6 @@ import { FileSection } from "./file-section";
 import { FormField } from "./form-field";
 import { fieldControlClass, selectClass } from "./form-styles";
 import {
-  CURRENCIES,
   INVOICE_FORM_ID,
   LIMITS,
   emptyInvoiceValues,
@@ -47,31 +49,34 @@ type Invoice = Schemas["InvoiceDetail"];
 
 /** "$1,200.00 of $2,850.00 matched", what's left, and where the matching transaction is. */
 function PaymentSummary({ businessId, invoice }: { businessId: string; invoice: Invoice }) {
+  const businessCurrency = useBusinessCurrency(businessId);
   // A display ratio for the bar only; the amounts shown are the API's own strings.
   const share = Math.min(100, Math.max(0, (Number(invoice.amount_matched) / Number(invoice.total)) * 100));
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border bg-background px-3 py-2.5">
       <div className="flex items-baseline justify-between gap-3">
         <p>
-          <span className="font-mono font-semibold">{money(invoice.amount_matched, invoice.currency)}</span>
-          <span className="text-muted-foreground"> of {money(invoice.total, invoice.currency)} matched</span>
+          <span className="font-mono font-semibold">{money(invoice.amount_matched, invoice.currency, businessCurrency)}</span>
+          <span className="text-muted-foreground"> of {money(invoice.total, invoice.currency, businessCurrency)} matched</span>
         </p>
         <p className="shrink-0">
-          <span className="font-mono font-semibold">{money(invoice.remaining, invoice.currency)}</span>
+          <span className="font-mono font-semibold">{money(invoice.remaining, invoice.currency, businessCurrency)}</span>
           <span className="text-muted-foreground"> left</span>
         </p>
       </div>
       <div className="h-1 overflow-hidden rounded-full bg-surface-hover" aria-hidden="true">
         <div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} />
       </div>
-      <div className="flex justify-end">
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          {invoice.matched_transaction_count > 0 &&
+            `${invoice.matched_transaction_count} ${invoice.matched_transaction_count === 1 ? "transaction" : "transactions"} matched`}
+        </p>
         <Button
           variant="link"
           size="sm"
           className="h-auto px-0 underline"
-          // Transactions can't filter by invoice yet (N24), and its search covers only description and
-          // merchant, so search for the counterparty: the closest way to find the payment today.
-          render={<Link to={`/b/${businessId}/transactions?${new URLSearchParams({ q: invoice.counterparty_name })}`} />}
+          render={<Link to={invoiceTransactionsPath(businessId, invoice.id)} />}
           nativeButton={false}
         >
           View in Transactions
@@ -153,7 +158,11 @@ export function InvoiceForm({
   const formRef = useRef<HTMLFormElement>(null);
 
   const submit = useSubmit();
-  const [initial] = useState<InvoiceFormValues>(() => (invoice ? valuesFromInvoice(invoice) : emptyInvoiceValues));
+  const businessCurrency = useBusinessCurrency(businessId);
+  // An invoice being edited keeps its own currency; a new one starts in the business currency.
+  const [initial] = useState<InvoiceFormValues>(() =>
+    invoice ? valuesFromInvoice(invoice) : emptyInvoiceValues(businessCurrency),
+  );
   const [values, setValues] = useState(initial);
   // Fields typed in by hand since the form opened or the last import: the overwrite prompt names them.
   const [typed, setTyped] = useState<ReadonlySet<InvoiceField>>(new Set());
@@ -228,10 +237,11 @@ export function InvoiceForm({
   const party = values.direction === "receivable" ? "customer" : "vendor";
   // New receivables only: an existing invoice already has its number.
   const canSuggest = !invoice && values.direction === "receivable";
-  const currencies: string[] = CURRENCIES.includes(values.currency as (typeof CURRENCIES)[number])
-    ? [...CURRENCIES]
-    : [...CURRENCIES, values.currency];
+  const currencies = currencyOptions(values.currency);
   const errorCount = Object.keys(actionData?.errors ?? {}).length;
+  // The invoice that already has this number, while the duplicate error shows (and isn't this one).
+  const duplicateOf =
+    submitted?.duplicateInvoiceId && submitted.duplicateInvoiceId !== invoice?.id ? submitted.duplicateInvoiceId : undefined;
 
   return (
     <Form
@@ -329,6 +339,7 @@ export function InvoiceForm({
               businessId={businessId}
               control={control}
               party={party}
+              direction={values.direction}
               value={values.counterparty_name}
               onChange={(value) => set("counterparty_name", value)}
             />
@@ -338,7 +349,21 @@ export function InvoiceForm({
         <FormField
           id="invoice-number"
           label="Invoice number"
-          error={errors.invoice_number}
+          error={
+            errors.invoice_number && duplicateOf ? (
+              <span>
+                {errors.invoice_number}{" "}
+                <Link
+                  to={{ pathname: `/b/${businessId}/invoices/${encodeURIComponent(duplicateOf)}`, search }}
+                  className="font-medium text-foreground underline underline-offset-2"
+                >
+                  View it
+                </Link>
+              </span>
+            ) : (
+              errors.invoice_number
+            )
+          }
           warning={review?.warnings.invoice_number}
           helper={
             canSuggest ? "Your own numbering. Suggest fills a date-based number you can change." : undefined
@@ -450,7 +475,7 @@ export function InvoiceForm({
             }
             helper={
               locked && invoice
-                ? `Total can't be below the amount already matched (${money(invoice.amount_matched, invoice.currency)}).`
+                ? `Total can't be below the amount already matched (${money(invoice.amount_matched, invoice.currency, businessCurrency)}).`
                 : undefined
             }
           >

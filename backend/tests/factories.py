@@ -46,8 +46,12 @@ def make_user(session, *, email=None, full_name="Test User") -> User:
     return user
 
 
-def make_business(session, owner: User, name="Test Co") -> Business:
+def make_business(
+    session, owner: User, name="Test Co", currency: str | None = None
+) -> Business:
     business = Business(name=name)
+    if currency is not None:  # otherwise the database default, CAD
+        business.currency = currency
     session.add(business)
     session.flush()
     session.add(

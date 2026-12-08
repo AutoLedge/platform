@@ -8,14 +8,28 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import func, select
 
-from autoledge.models import Counterparty, Invoice, InvoiceDirection, InvoiceFile
+from autoledge.api.routes import invoices as invoice_routes
+from autoledge.models import (
+    Counterparty,
+    Invoice,
+    InvoiceDirection,
+    InvoiceFile,
+    MatchStatus,
+)
 from tests.factories import (
     add_member,
     make_business,
     make_counterparty,
+    make_financial_account,
     make_invoice,
     make_invoice_file,
+    make_match,
+    make_transaction,
     make_user,
+)
+
+DUPLICATE_MESSAGE = (
+    "An invoice with this number already exists for this counterparty and direction"
 )
 
 FUTURE, PAST = "2099-12-31", dt.date(2026, 1, 31)
@@ -138,6 +152,8 @@ def test_create(client, db_session, owner, url, auth):
         "notes": "Net 30",
         "has_file": False,
         "file": None,
+        "created_by_name": "Test User",  # the owner's profile
+        "matched_transaction_count": 0,
     }
     assert {name: data[name] for name in expected} == expected
     amounts = [Decimal(data[k]) for k in ("total", "amount_matched", "remaining")]
@@ -166,13 +182,28 @@ def test_the_counterparty_is_reused_by_another_spelling(client, db_session, url,
     ],
 )
 def test_a_duplicate_is_409(client, url, auth, changes):
-    assert client.post(url, json=body(), headers=auth).status_code == 201
+    first = client.post(url, json=body(), headers=auth)
+    assert first.status_code == 201
     response = client.post(url, json=body(**changes), headers=auth)
     assert response.status_code == 409
     assert response.json() == {
-        "detail": "An invoice with this number already exists for this "
-        "counterparty and direction"
+        "detail": {
+            "code": "duplicate_invoice_number",
+            "message": DUPLICATE_MESSAGE,
+            "invoice_id": first.json()["id"],
+        }
     }
+
+
+def test_a_duplicate_whose_invoice_is_gone_is_the_plain_409(
+    client, url, auth, monkeypatch
+):
+    """The existing invoice deleted between the failed flush and the lookup."""
+    assert client.post(url, json=body(), headers=auth).status_code == 201
+    monkeypatch.setattr(invoice_routes, "_existing_duplicate", lambda *args: None)
+    response = client.post(url, json=body(), headers=auth)
+    assert response.status_code == 409
+    assert response.json() == {"detail": DUPLICATE_MESSAGE}
 
 
 @pytest.mark.parametrize(
@@ -286,7 +317,9 @@ def test_list_fields(client, url, auth, seeded):
     (item,) = items
     assert item["counterparty_name"] == "Bake 50% Off"
     assert item["overdue"] is True and item["has_file"] is False
-    assert "file" not in item
+    # Detail only: never in the list.
+    for name in ("file", "created_by_name", "matched_transaction_count"):
+        assert name not in item
 
 
 def test_list_shows_has_file(client, db_session, url, auth, invoice):
@@ -364,6 +397,49 @@ def test_read(client, db_session, url, auth, invoice):
     assert "storage_path" not in response.text and "sha256" not in response.text
 
 
+def read(client, url, auth, invoice) -> dict:
+    response = client.get(f"{url}/{invoice.id}", headers=auth)
+    assert response.status_code == 200
+    return response.json()
+
+
+@pytest.mark.parametrize(
+    ("full_name", "shown"),
+    [("Ana Reyes", "Ana Reyes"), (None, None), ("   ", None)],
+    ids=["named", "no name", "blank name"],
+)
+def test_read_names_the_creator(
+    client, db_session, business, url, auth, full_name, shown
+):
+    creator = make_user(db_session)
+    creator.full_name = full_name
+    invoice = make_invoice(
+        db_session,
+        business,
+        make_counterparty(db_session, business),
+        created_by=creator,
+    )
+    assert read(client, url, auth, invoice)["created_by_name"] == shown
+
+
+def test_read_without_a_creator(client, url, auth, invoice):
+    # No creator recorded, or the user was deleted (created_by is set to NULL).
+    assert read(client, url, auth, invoice)["created_by_name"] is None
+
+
+def test_read_counts_confirmed_matches_only(client, db_session, business, url, auth):
+    invoice = make_invoice(
+        db_session, business, make_counterparty(db_session, business)
+    )
+    assert read(client, url, auth, invoice)["matched_transaction_count"] == 0
+    account = make_financial_account(db_session, business)
+    for status in (MatchStatus.CONFIRMED, MatchStatus.CONFIRMED, MatchStatus.REJECTED):
+        make_match(
+            db_session, invoice, make_transaction(db_session, account), status=status
+        )
+    assert read(client, url, auth, invoice)["matched_transaction_count"] == 2
+
+
 # --- edit --------------------------------------------------------------------
 
 
@@ -435,6 +511,13 @@ def test_edit_into_a_duplicate_is_409(client, db_session, business, url, auth, i
     )
     response = patch(client, url, auth, other, invoice_number=invoice.invoice_number)
     assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "code": "duplicate_invoice_number",
+        "message": DUPLICATE_MESSAGE,
+        "invoice_id": str(invoice.id),
+    }
+    db_session.refresh(other)  # the session is still usable; nothing changed
+    assert other.invoice_number == "INV-2"
 
 
 @pytest.mark.parametrize(

@@ -4,6 +4,7 @@
 // pending-files store and goes up with Save.
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { useBusinessCurrency } from "@/queries/businesses";
 import { checkXlsx, parseInvoiceFile, type FileProblem } from "@/queries/invoice-files";
 import { describeFileError } from "./invoice-file-actions";
 import {
@@ -62,6 +63,8 @@ export function useInvoiceImport({
   /** After the form takes the file's values: clear "typed" and the fields' old errors. */
   onApplied: (filled: InvoiceField[]) => void;
 }) {
+  // A new invoice's untouched form, so the default currency doesn't count as typed in.
+  const businessCurrency = useBusinessCurrency(businessId);
   const [reading, setReading] = useState<{ name: string; source: FileSource } | null>(null);
   const [problem, setProblem] = useState<(FileProblem & { source: FileSource }) | null>(null);
   const [review, setReview] = useState<ImportReview | null>(null);
@@ -124,7 +127,7 @@ export function useInvoiceImport({
       counterpartyFromFile: parsed.counterparty_name !== undefined,
     };
     // On a new invoice, only what the person (or an earlier file) put there counts as "theirs".
-    const conflicts = conflictingFields(values, parsed, isEdit ? undefined : emptyInvoiceValues);
+    const conflicts = conflictingFields(values, parsed, isEdit ? undefined : emptyInvoiceValues(businessCurrency));
     if (conflicts.length === 0) apply(file, parsed, nextReview, []);
     else setPrompt({ file, parsed, review: nextReview, conflicts, typed: conflicts.some((name) => typed.has(name)) });
   }

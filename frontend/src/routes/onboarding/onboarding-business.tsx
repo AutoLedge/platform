@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Form, useActionData, useNavigate, useNavigation, useParams, useSubmit } from 'react-router'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { OnboardingAside, OnboardingPage } from '@/components/Onboarding'
+import { DEFAULT_BUSINESS_CURRENCY, currencyLabel, currencyOptions } from '@/lib/currencies'
 import { businessQuery } from '@/queries/businesses'
 import {
   MAX_BUSINESS_NAME,
@@ -11,24 +12,45 @@ import {
 
 // Figma: AutoLedge / Business onboarding (62:16).
 // Two modes, decided by the route: `/onboarding/business` creates the business (POST);
-// `/b/:businessId/onboarding/business` renames an existing one (PATCH, only if changed).
+// `/b/:businessId/onboarding/business` updates an existing one's name and currency (PATCH, only
+// what changed). The currency is display and defaults only: changing it converts nothing.
 
 export default function OnboardingBusiness() {
   const { businessId } = useParams()
-  return businessId ? <EditBusiness businessId={businessId} /> : <BusinessForm initialName="" />
+  return businessId ? (
+    <EditBusiness businessId={businessId} />
+  ) : (
+    <BusinessForm initialName="" initialCurrency={DEFAULT_BUSINESS_CURRENCY} />
+  )
 }
 
 function EditBusiness({ businessId }: { businessId: string }) {
   const { data: business } = useSuspenseQuery(businessQuery(businessId))
-  return <BusinessForm key={businessId} businessId={businessId} initialName={business.name} />
+  return (
+    <BusinessForm
+      key={businessId}
+      businessId={businessId}
+      initialName={business.name}
+      initialCurrency={business.currency}
+    />
+  )
 }
 
-function BusinessForm({ businessId, initialName }: { businessId?: string; initialName: string }) {
+function BusinessForm({
+  businessId,
+  initialName,
+  initialCurrency,
+}: {
+  businessId?: string
+  initialName: string
+  initialCurrency: string
+}) {
   const navigate = useNavigate()
   const submit = useSubmit()
   const navigation = useNavigation()
   const actionData = useActionData<typeof createBusinessAction | typeof updateBusinessAction>()
   const [name, setName] = useState(initialName)
+  const [currency, setCurrency] = useState(initialCurrency)
   const [error, setError] = useState<string | null>(null)
   // The action's error stays until the name is edited.
   const [dismissed, setDismissed] = useState<typeof actionData>(undefined)
@@ -63,7 +85,7 @@ function BusinessForm({ businessId, initialName }: { businessId?: string; initia
       return
     }
     const trimmed = validate()
-    if (trimmed) submit({ name: trimmed, intent: 'exit' }, { method: 'post', replace: isCreate })
+    if (trimmed) submit({ name: trimmed, currency, intent: 'exit' }, { method: 'post', replace: isCreate })
   }
 
   return (
@@ -109,6 +131,24 @@ function BusinessForm({ businessId, initialName }: { businessId?: string; initia
           {shownError && <p className="onboarding-error" id="business-name-error" role="alert">{shownError}</p>}
         </div>
         <p className="onboarding-hint" id="business-name-hint">You can change your business name later in Settings.</p>
+        <div className="onboarding-field">
+          <label className="onboarding-label" htmlFor="business-currency">Currency</label>
+          <select
+            id="business-currency"
+            name="currency"
+            className="onboarding-input"
+            value={currency}
+            onChange={(event) => setCurrency(event.target.value)}
+            aria-describedby="business-currency-hint"
+          >
+            {currencyOptions(initialCurrency).map((code) => (
+              <option key={code} value={code}>{currencyLabel(code)}</option>
+            ))}
+          </select>
+        </div>
+        <p className="onboarding-hint" id="business-currency-hint">
+          Amounts are shown in this currency. Changing it later doesn’t convert anything.
+        </p>
         <hr className="onboarding-divider" />
         <div className="onboarding-actions">
           <button className="onboarding-button is-text" type="button" onClick={onSaveAndExit} disabled={isSubmitting}>Save and exit</button>

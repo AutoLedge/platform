@@ -70,8 +70,15 @@ export const invoiceKeys = {
 
 export const counterpartyKeys = {
   all: (businessId: string) => [...businessKeys.detail(businessId), "counterparties"] as const,
-  search: (businessId: string, q: string) => [...counterpartyKeys.all(businessId), q.trim()] as const,
+  search: (businessId: string, q: string, direction?: InvoiceDirection) =>
+    [...counterpartyKeys.all(businessId), "search", q.trim(), direction ?? "all"] as const,
+  detail: (businessId: string, counterpartyId: string) =>
+    [...counterpartyKeys.all(businessId), "detail", counterpartyId] as const,
 };
+
+type InvoiceDirection = Schemas["InvoiceDirection"];
+
+const counterpartiesPath = (businessId: string) => `/businesses/${encodeURIComponent(businessId)}/counterparties`;
 
 const invoicesPath = (businessId: string) => `/businesses/${encodeURIComponent(businessId)}/invoices`;
 
@@ -103,18 +110,30 @@ export const invoiceQuery = (businessId: string, invoiceId: string) =>
       }),
   });
 
-/** Counterparties whose name contains `q` (all of them, up to 20, when `q` is empty). */
-export const counterpartiesQuery = (businessId: string, q: string) =>
+/**
+ * Counterparties whose name contains `q` (all of them, up to 20, when `q` is empty), each with its
+ * invoice count: all its invoices, or only `direction`'s.
+ */
+export const counterpartiesQuery = (businessId: string, q: string, direction?: InvoiceDirection) =>
   queryOptions({
-    queryKey: counterpartyKeys.search(businessId, q),
+    queryKey: counterpartyKeys.search(businessId, q, direction),
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ limit: "20" });
       if (q.trim()) params.set("q", q.trim());
-      return apiFetch<Schemas["CounterpartyResponse"][]>(
-        `/businesses/${encodeURIComponent(businessId)}/counterparties?${params}`,
-        { signal },
-      );
+      if (direction) params.set("direction", direction);
+      return apiFetch<Schemas["CounterpartyResponse"][]>(`${counterpartiesPath(businessId)}?${params}`, { signal });
     },
+  });
+
+/** One counterparty by id (the Invoices filter's label). A 404 means it isn't this business's. */
+export const counterpartyQuery = (businessId: string, counterpartyId: string) =>
+  queryOptions({
+    queryKey: counterpartyKeys.detail(businessId, counterpartyId),
+    queryFn: ({ signal }) =>
+      apiFetch<Schemas["CounterpartyResponse"]>(
+        `${counterpartiesPath(businessId)}/${encodeURIComponent(counterpartyId)}`,
+        { signal },
+      ),
   });
 
 /**

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { formatMask, formatMoney } from '@/lib/format'
+import { useBusinessCurrency } from '@/queries/businesses'
 import { plaidItemsQuery } from '@/queries/plaid'
 
 // The business's connected banks and their accounts, for onboarding step 2 and the review.
@@ -16,6 +17,7 @@ type ConnectedAccountsListProps = {
 
 export default function ConnectedAccountsList({ businessId, variant, empty }: ConnectedAccountsListProps) {
   const { data: items } = useSuspenseQuery(plaidItemsQuery(businessId))
+  const businessCurrency = useBusinessCurrency(businessId)
   if (items.length === 0) return <>{empty}</>
 
   return (
@@ -36,7 +38,7 @@ export default function ConnectedAccountsList({ businessId, variant, empty }: Co
                       <span>{[formatMask(account.mask), account.type].filter(Boolean).join(' · ')}</span>
                     </span>
                     <span className="connected-account-balance">
-                      {account.current_balance === null ? '—' : formatMoney(account.current_balance, account.currency)}
+                      {account.current_balance === null ? '—' : formatMoney(account.current_balance, account.currency, { businessCurrency })}
                     </span>
                   </li>
                 ))}

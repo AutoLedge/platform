@@ -107,6 +107,7 @@ function InvoiceSheet({ businessId, invoice }: { businessId: string; invoice?: S
                 <StatusCell invoice={invoice} remaining={false} />
                 <SheetDescription className="text-xs">
                   Added {formatShortDate(new Date(invoice.created_at))}
+                  {invoice.created_by_name && ` by ${invoice.created_by_name}`}
                 </SheetDescription>
               </div>
             ) : (
