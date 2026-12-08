@@ -10,6 +10,7 @@ export const pageModules = {
   reconciliation: () => import("@/routes/reconciliation/reconciliation"),
   transactions: () => import("@/routes/transactions/transactions"),
   invoices: () => import("@/routes/invoices/invoices"),
+  invoiceSheet: () => import("@/routes/invoices/invoice-sheet"),
   connections: () => import("@/routes/connections/connections"),
   settings: () => import("@/routes/settings/settings"),
 };

@@ -15,6 +15,8 @@ import {
   updateBusinessAction,
 } from "@/routes/onboarding/onboarding-loaders";
 import { transactionsLoader } from "@/routes/transactions/transactions-loaders";
+import { invoicesLoader } from "@/routes/invoices/invoices-loaders";
+import { createInvoiceAction, invoiceAction, invoiceLoader, invoiceShouldRevalidate } from "@/routes/invoices/invoice-actions";
 import { connectionsLoader } from "@/routes/connections/connections-loaders";
 import { plaidRouteAction } from "@/routes/connections/plaid-actions";
 import { pageModules } from "@/routes/shell/page-modules";
@@ -72,7 +74,17 @@ export const router = createBrowserRouter([
               { index: true, lazy: lazyComponent(pageModules.overview), handle: { title: "Overview" } satisfies RouteHandle },
               { path: "reconciliation", lazy: lazyComponent(pageModules.reconciliation), handle: { title: "Reconciliation" } satisfies RouteHandle },
               { path: "transactions", lazy: lazyComponent(pageModules.transactions), loader: transactionsLoader, handle: { title: "Transactions" } satisfies RouteHandle },
-              { path: "invoices", lazy: lazyComponent(pageModules.invoices), handle: { title: "Invoices" } satisfies RouteHandle },
+              {
+                path: "invoices",
+                lazy: lazyComponent(pageModules.invoices),
+                loader: invoicesLoader,
+                handle: { title: "Invoices" } satisfies RouteHandle,
+                // The create / edit sheet opens over the list, which stays rendered behind it.
+                children: [
+                  { path: "new", lazy: lazyComponent(pageModules.invoiceSheet), action: createInvoiceAction, handle: { title: "Invoices" } satisfies RouteHandle },
+                  { path: ":invoiceId", lazy: lazyComponent(pageModules.invoiceSheet), loader: invoiceLoader, action: invoiceAction, shouldRevalidate: invoiceShouldRevalidate, handle: { title: "Invoices" } satisfies RouteHandle },
+                ],
+              },
               { path: "connections", lazy: lazyComponent(pageModules.connections), loader: connectionsLoader, action: plaidRouteAction, handle: { title: "Connections" } satisfies RouteHandle },
               { path: "settings", lazy: lazyComponent(pageModules.settings), handle: { title: "Settings" } satisfies RouteHandle },
 
