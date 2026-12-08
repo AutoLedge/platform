@@ -167,6 +167,11 @@ class InvoiceResponse(BaseModel):
 
 class InvoiceDetail(InvoiceResponse):
     file: InvoiceFileInfo | None
+    # The creator's profile name; null when unknown, the user is gone or the
+    # profile has no name.
+    created_by_name: str | None
+    # Confirmed matches only (rejected decisions don't count).
+    matched_transaction_count: int
 
 
 class InvoicePage(BaseModel):
