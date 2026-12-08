@@ -37,11 +37,7 @@ uv --version
 
 > **Required.** The backend will not start unless these variables are set. Settings are validated at startup (see `src/autoledge/core/config.py`), so a missing value fails immediately.
 
-Copy `.env.development.example` to `.env.development` in the `backend` directory and fill in the values:
-
-```powershell
-Copy-Item .env.development.example .env.development
-```
+Copy `.env.development.example` to `.env.development` in the `backend` directory and fill in the values
 
 `APP_ENV` (set by `uv run dev` / `uv run prod`) picks `.env.development` or `.env.production` from the `backend` folder, wherever the command runs from. Real environment variables override the file.
 
