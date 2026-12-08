@@ -15,7 +15,7 @@ import {
 import { showAttachFailed } from "@/components/invoices/invoice-file-actions";
 import { setPendingFile } from "@/components/invoices/pending-files";
 import { toast } from "@/components/ui/toast";
-import { ApiError, apiErrorMessage, apiFetch, type Schemas } from "@/lib/api";
+import { ApiError, apiErrorDetail, apiErrorMessage, apiFetch, type Schemas } from "@/lib/api";
 import { formatInvoiceMoney } from "@/lib/format";
 import { queryClient } from "@/lib/query-client";
 import { businessCurrencyFor } from "@/queries/businesses";
@@ -57,9 +57,11 @@ function refusal(
   matched?: { amount: string; currency: string; businessCurrency: string },
 ): InvoiceActionData {
   if (!(error instanceof ApiError)) throw error;
-  const message = apiErrorMessage(error, "");
+  const { message, code } = apiErrorDetail(error);
   if (error.status === 409) {
-    if (message.startsWith("An invoice with this number")) return { errors: { invoice_number: DUPLICATE_MESSAGE } };
+    // The code (object detail) or, from an older API or when the existing invoice is gone, the text.
+    if (code === "duplicate_invoice_number" || message.startsWith("An invoice with this number"))
+      return { errors: { invoice_number: DUPLICATE_MESSAGE } };
     if (message.startsWith("Total can't be below")) {
       const amount = matched ? ` (${formatInvoiceMoney(matched.amount, matched.currency, matched.businessCurrency)})` : "";
       return { errors: { total: `Total can't be below the amount already matched${amount}.` } };

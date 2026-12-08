@@ -14,17 +14,42 @@ export class ApiError extends Error {
   }
 }
 
-/** First human-readable message from a FastAPI error (422 lists, or a string). */
-export function apiErrorMessage(error: unknown, fallback = "Something went wrong."): string {
-  if (!(error instanceof ApiError)) return fallback;
+/** What an error response says: its message, and for an object `detail` its `code` and `invoice_id`. */
+export type ApiErrorDetail = { message: string; code?: string; invoice_id?: string };
+
+/**
+ * Reads a FastAPI error's `detail` in any of its shapes: a string, a 422 list (the first `msg`), or
+ * an object with `message` (and optionally `code`, `invoice_id`). `message` is `fallback` when the
+ * detail has none (no body, a non-JSON body, an object without a message, or not an ApiError).
+ */
+export function apiErrorDetail(error: unknown, fallback = ""): ApiErrorDetail {
+  if (!(error instanceof ApiError)) return { message: fallback };
   const { detail } = error;
-  if (typeof detail === "string" && detail) return detail;
+  if (typeof detail === "string") return { message: detail || fallback };
   if (Array.isArray(detail)) {
     for (const item of detail) {
-      if (item && typeof item === "object" && "msg" in item && typeof item.msg === "string") return item.msg;
+      if (item && typeof item === "object" && "msg" in item && typeof item.msg === "string") return { message: item.msg };
     }
+    return { message: fallback };
   }
-  return fallback;
+  if (detail && typeof detail === "object") {
+    const text = (key: string) => {
+      const value: unknown = (detail as Record<string, unknown>)[key];
+      return typeof value === "string" && value ? value : undefined;
+    };
+    const result: ApiErrorDetail = { message: text("message") ?? fallback };
+    const code = text("code");
+    const invoiceId = text("invoice_id");
+    if (code) result.code = code;
+    if (invoiceId) result.invoice_id = invoiceId;
+    return result;
+  }
+  return { message: fallback };
+}
+
+/** First human-readable message from a FastAPI error (a string, a 422 list, or an object's `message`). */
+export function apiErrorMessage(error: unknown, fallback = "Something went wrong."): string {
+  return apiErrorDetail(error, fallback).message || fallback;
 }
 
 export type ApiFetchInit = RequestInit & {
