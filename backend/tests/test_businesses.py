@@ -48,10 +48,10 @@ def test_list_shows_only_my_businesses_with_my_role(client, db_session, headers_
 
     response = client.get("/businesses", headers=headers_for(me))
     assert response.status_code == 200
-    listed = {(b["id"], b["name"], b["role"]) for b in response.json()}
+    listed = {(b["id"], b["name"], b["currency"], b["role"]) for b in response.json()}
     assert listed == {
-        (str(mine.id), "Mine", "owner"),
-        (str(theirs.id), "Theirs", "member"),
+        (str(mine.id), "Mine", "CAD", "owner"),
+        (str(theirs.id), "Theirs", "CAD", "member"),
     }
 
 
@@ -73,7 +73,12 @@ def test_create_makes_the_caller_the_only_owner(client, db_session, headers_for)
     )
     assert response.status_code == 201
     body = response.json()
-    assert (body["name"], body["role"]) == ("Acme Ltd", "owner")  # trimmed
+    # trimmed; no currency sent: CAD
+    assert (body["name"], body["currency"], body["role"]) == (
+        "Acme Ltd",
+        "CAD",
+        "owner",
+    )
 
     memberships = db_session.scalars(
         select(BusinessMembership).where(
@@ -106,6 +111,30 @@ def test_create_rejects_bad_bodies(client, db_session, headers_for, body):
     assert count == 0
 
 
+def test_create_with_a_currency(client, db_session, headers_for):
+    user = make_user(db_session)
+    response = client.post(
+        "/businesses",
+        json={"name": "Acme", "currency": "USD"},
+        headers=headers_for(user),
+    )
+    assert response.status_code == 201
+    assert response.json()["currency"] == "USD"
+    got = client.get(f"/businesses/{response.json()['id']}", headers=headers_for(user))
+    assert got.json()["currency"] == "USD"
+
+
+@pytest.mark.parametrize("currency", ["usd", "US", "USDX", "", " USD", None])
+def test_create_rejects_an_invalid_currency(client, db_session, headers_for, currency):
+    user = make_user(db_session)
+    response = client.post(
+        "/businesses",
+        json={"name": "Acme", "currency": currency},
+        headers=headers_for(user),
+    )
+    assert response.status_code == 422
+
+
 def test_create_without_token_is_401(client):
     assert client.post("/businesses", json={"name": "Acme"}).status_code == 401
 
@@ -118,7 +147,12 @@ def test_get_one_returns_id_name_role(client, db_session, headers_for):
     business = make_business(db_session, user, name="Acme")
     response = client.get(f"/businesses/{business.id}", headers=headers_for(user))
     assert response.status_code == 200
-    assert response.json() == {"id": str(business.id), "name": "Acme", "role": "owner"}
+    assert response.json() == {
+        "id": str(business.id),
+        "name": "Acme",
+        "currency": "CAD",
+        "role": "owner",
+    }
 
 
 def test_get_one_unknown_or_someone_elses_is_404(client, db_session, headers_for):
@@ -141,9 +175,67 @@ def test_owner_renames_the_business(client, db_session, headers_for):
         headers=headers_for(owner),
     )
     assert response.status_code == 200
-    assert response.json() == {"id": str(business.id), "name": "New", "role": "owner"}
+    assert response.json() == {
+        "id": str(business.id),
+        "name": "New",
+        "currency": "CAD",
+        "role": "owner",
+    }
     db_session.refresh(business)
-    assert business.name == "New"
+    assert (business.name, business.currency) == ("New", "CAD")
+
+
+@pytest.mark.parametrize(
+    ("body", "name", "currency"),
+    [
+        ({"currency": "USD"}, "Old", "USD"),
+        ({"name": "New"}, "New", "EUR"),
+        ({"name": "New", "currency": "GBP"}, "New", "GBP"),
+    ],
+    ids=["currency only", "name only", "both"],
+)
+def test_owner_changes_only_the_fields_sent(
+    client, db_session, headers_for, body, name, currency
+):
+    owner = make_user(db_session)
+    business = make_business(db_session, owner, name="Old", currency="EUR")
+    response = client.patch(
+        f"/businesses/{business.id}", json=body, headers=headers_for(owner)
+    )
+    assert response.status_code == 200
+    assert (response.json()["name"], response.json()["currency"]) == (name, currency)
+    db_session.refresh(business)
+    assert (business.name, business.currency) == (name, currency)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"currency": "usd"},
+        {"currency": "USDX"},
+        {"currency": None},
+        {"name": None},
+        {"name": None, "currency": "USD"},
+    ],
+    ids=[
+        "empty",
+        "lowercase currency",
+        "4-letter currency",
+        "null currency",
+        "null name",
+        "null name with currency",
+    ],
+)
+def test_update_rejects_empty_invalid_or_null(client, db_session, headers_for, body):
+    owner = make_user(db_session)
+    business = make_business(db_session, owner, name="Old")
+    response = client.patch(
+        f"/businesses/{business.id}", json=body, headers=headers_for(owner)
+    )
+    assert response.status_code == 422
+    db_session.refresh(business)
+    assert (business.name, business.currency) == ("Old", "CAD")
 
 
 @pytest.mark.parametrize(

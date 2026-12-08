@@ -154,10 +154,10 @@ Routes return `src/autoledge/schemas/` models, never SQLAlchemy models. Request 
 | --- | --- | --- | --- |
 | GET | `/`, `/health`, `/health/db` | public | Liveness, and database connectivity (503 if the database is down) |
 | GET | `/me` | user | The caller's profile: `id`, `email`, `full_name` |
-| GET | `/businesses` | user | Only the businesses the caller is a member of, each with `id`, `name` and the caller's `role` |
-| POST | `/businesses` | user | **201** and the new business. Body: `{"name": "..."}` (trimmed, 1–200 characters). The creator becomes the owner; the business and the owner membership are created in one transaction |
-| GET | `/businesses/{business_id}` | business | That business and the caller's `role`. 404 if the caller isn't a member |
-| PATCH | `/businesses/{business_id}` | owner | Renames the business and returns it. Body: `{"name": "..."}` (trimmed, 1–200 characters; unknown fields rejected). 403 for members, 404 for non-members |
+| GET | `/businesses` | user | Only the businesses the caller is a member of, each with `id`, `name`, `currency` and the caller's `role` |
+| POST | `/businesses` | user | **201** and the new business. Body: `{"name": "...", "currency": "USD"}` (name trimmed, 1–200 characters; `currency` optional, three uppercase letters, default `CAD`). The creator becomes the owner; the business and the owner membership are created in one transaction |
+| GET | `/businesses/{business_id}` | business | That business (`id`, `name`, `currency`) and the caller's `role`. 404 if the caller isn't a member |
+| PATCH | `/businesses/{business_id}` | owner | Changes the name, the currency or both, and returns the business. Body: `name` and/or `currency`, same rules as creation; only the fields sent change. A new currency changes display and defaults only: invoices and transactions keep their own, nothing is converted. 422 for an empty body, a `null` value or unknown fields. 403 for members, 404 for non-members |
 | POST | `/businesses/{business_id}/plaid/link-token` | owner | A Plaid Link token (`link_token`, `expiration`) for CA and US institutions with 180 days of history. 403 for members, 502 if Plaid fails |
 | POST | `/businesses/{business_id}/plaid/items` | owner | **201** and the new connection with its accounts. Body: `{"public_token": "...", "institution_id": "..."}` from Link's `onSuccess` (`institution_id` optional). 400 expired or invalid public token, 403 for members, 409 bank already connected, 502 if Plaid fails. A failure after the exchange removes the item at Plaid again. Then runs the connection's first transaction sync; the connection is kept (still 201) even if that sync fails |
 | GET | `/businesses/{business_id}/plaid/items` | business | The business's connections, newest first, each with `status` (`ok` / `needs_attention`) and its accounts |
@@ -328,7 +328,7 @@ uv run pytest -q tests/test_plaid_sync.py tests/test_reconciliation_engine.py
 - **The schema comes from Alembic.** At the start of every test session, `alembic upgrade head` builds the schema on the local database (from empty the first time), so a new migration is picked up automatically. `tests/test_migrations.py` also runs `alembic check` to prove the models match the migrations.
 - **Each database test is rolled back.** The `db_session` fixture runs the test inside a transaction that is always rolled back; a route's own `db.commit()` only releases a savepoint. Tests don't see each other's rows.
 - **`committed` is for locks and races.** Its sessions really commit, so two of them can contend for a row lock. Everything in the app tables and `auth.users` is wiped afterwards.
-- **The migration chain round trip** (`downgrade base`, then `upgrade head`) drops every table, so it is excluded from the normal run. Run it with:
+- **The migration chain round trip** (`downgrade base`, then `upgrade head`) drops every table, so it is excluded from the normal run, together with data-migration tests that step one revision down and back up (the business currency backfill). Run them with:
 
   ```powershell
   uv run pytest -m migration_chain -q
