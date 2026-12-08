@@ -57,11 +57,12 @@ function refusal(
   matched?: { amount: string; currency: string; businessCurrency: string },
 ): InvoiceActionData {
   if (!(error instanceof ApiError)) throw error;
-  const { message, code } = apiErrorDetail(error);
+  const { message, code, invoice_id } = apiErrorDetail(error);
   if (error.status === 409) {
-    // The code (object detail) or, from an older API or when the existing invoice is gone, the text.
+    // The code (object detail, with the existing invoice) or, when the API couldn't find that
+    // invoice any more, the plain text: the message alone then.
     if (code === "duplicate_invoice_number" || message.startsWith("An invoice with this number"))
-      return { errors: { invoice_number: DUPLICATE_MESSAGE } };
+      return { errors: { invoice_number: DUPLICATE_MESSAGE }, duplicateInvoiceId: invoice_id };
     if (message.startsWith("Total can't be below")) {
       const amount = matched ? ` (${formatInvoiceMoney(matched.amount, matched.currency, matched.businessCurrency)})` : "";
       return { errors: { total: `Total can't be below the amount already matched${amount}.` } };

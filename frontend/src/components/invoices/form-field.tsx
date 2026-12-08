@@ -32,7 +32,8 @@ export function FormField({
   optional?: boolean;
   locked?: boolean;
   helper?: ReactNode;
-  error?: string;
+  /** The message, possibly with a link in it (the duplicate number's "View it"). */
+  error?: ReactNode;
   /** An import warning, shown as "Check: …" (SPEC-N23 §6). */
   warning?: ReactNode;
   className?: string;

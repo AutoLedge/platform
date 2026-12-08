@@ -16,6 +16,7 @@ import {
 import type { Schemas } from "@/lib/api";
 import { formatInvoiceMoney } from "@/lib/format";
 import { useBusinessCurrency } from "@/queries/businesses";
+import { invoiceTransactionsPath } from "@/queries/transactions";
 import type { DeleteInvoiceResult } from "./invoice-form-model";
 
 type DeletableInvoice = Pick<
@@ -68,7 +69,7 @@ export function DeleteInvoiceDialog({
     });
   }
 
-  const transactions = `/b/${businessId}/transactions?${new URLSearchParams({ q: invoice.counterparty_name })}`;
+  const transactions = invoiceTransactionsPath(businessId, invoice.id);
 
   return (
     <Dialog
@@ -93,7 +94,7 @@ export function DeleteInvoiceDialog({
             </ol>
             <DialogFooter>
               <DialogClose render={<Button variant="outline" ref={cancel} />}>Close</DialogClose>
-              {/* Search by counterparty: Transactions can't search invoice numbers yet (N24). */}
+              {/* Transactions filtered to this invoice's confirmed payments. */}
               <Button render={<Link to={transactions} />} nativeButton={false}>
                 View in Transactions
               </Button>

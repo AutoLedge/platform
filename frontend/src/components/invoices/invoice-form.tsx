@@ -21,6 +21,7 @@ import { currencyOptions } from "@/lib/currencies";
 import { formatInvoiceMoney as money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useBusinessCurrency } from "@/queries/businesses";
+import { invoiceTransactionsPath } from "@/queries/transactions";
 import { CounterpartyField } from "./counterparty-field";
 import { DateField } from "./date-field";
 import { FileDropzone } from "./file-dropzone";
@@ -66,14 +67,16 @@ function PaymentSummary({ businessId, invoice }: { businessId: string; invoice: 
       <div className="h-1 overflow-hidden rounded-full bg-surface-hover" aria-hidden="true">
         <div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} />
       </div>
-      <div className="flex justify-end">
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          {invoice.matched_transaction_count > 0 &&
+            `${invoice.matched_transaction_count} ${invoice.matched_transaction_count === 1 ? "transaction" : "transactions"} matched`}
+        </p>
         <Button
           variant="link"
           size="sm"
           className="h-auto px-0 underline"
-          // Transactions can't filter by invoice yet (N24), and its search covers only description and
-          // merchant, so search for the counterparty: the closest way to find the payment today.
-          render={<Link to={`/b/${businessId}/transactions?${new URLSearchParams({ q: invoice.counterparty_name })}`} />}
+          render={<Link to={invoiceTransactionsPath(businessId, invoice.id)} />}
           nativeButton={false}
         >
           View in Transactions
@@ -236,6 +239,9 @@ export function InvoiceForm({
   const canSuggest = !invoice && values.direction === "receivable";
   const currencies = currencyOptions(values.currency);
   const errorCount = Object.keys(actionData?.errors ?? {}).length;
+  // The invoice that already has this number, while the duplicate error shows (and isn't this one).
+  const duplicateOf =
+    submitted?.duplicateInvoiceId && submitted.duplicateInvoiceId !== invoice?.id ? submitted.duplicateInvoiceId : undefined;
 
   return (
     <Form
@@ -333,6 +339,7 @@ export function InvoiceForm({
               businessId={businessId}
               control={control}
               party={party}
+              direction={values.direction}
               value={values.counterparty_name}
               onChange={(value) => set("counterparty_name", value)}
             />
@@ -342,7 +349,21 @@ export function InvoiceForm({
         <FormField
           id="invoice-number"
           label="Invoice number"
-          error={errors.invoice_number}
+          error={
+            errors.invoice_number && duplicateOf ? (
+              <span>
+                {errors.invoice_number}{" "}
+                <Link
+                  to={{ pathname: `/b/${businessId}/invoices/${encodeURIComponent(duplicateOf)}`, search }}
+                  className="font-medium text-foreground underline underline-offset-2"
+                >
+                  View it
+                </Link>
+              </span>
+            ) : (
+              errors.invoice_number
+            )
+          }
           warning={review?.warnings.invoice_number}
           helper={
             canSuggest ? "Your own numbering. Suggest fills a date-based number you can change." : undefined

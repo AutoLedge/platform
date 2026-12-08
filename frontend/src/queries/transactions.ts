@@ -9,9 +9,16 @@ export type TransactionFilters = {
   account_id?: string;
   pending?: "true" | "false";
   q?: string;
+  /** Only the transactions confirmed as paying this invoice. */
+  invoice_id?: string;
 };
 
-const FILTER_NAMES = ["from", "to", "account_id", "pending", "q"] as const;
+const FILTER_NAMES = ["from", "to", "account_id", "pending", "q", "invoice_id"] as const;
+
+/** The Transactions page filtered to one invoice's confirmed payments ("View in Transactions"). */
+export function invoiceTransactionsPath(businessId: string, invoiceId: string) {
+  return `/b/${businessId}/transactions?${new URLSearchParams({ invoice_id: invoiceId })}`;
+}
 
 /** Drops empty values so `{}` and `{q: ""}` share one cache entry. */
 function normaliseFilters(filters: TransactionFilters): TransactionFilters {

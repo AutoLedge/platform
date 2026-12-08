@@ -40,6 +40,8 @@ export type InvoiceActionData = {
   saved?: true;
   /** Saved, but the file upload failed: the sheet becomes (or stays) this invoice's edit sheet. */
   attachFailed?: { invoiceId: string };
+  /** The invoice that already has this number (a duplicate refusal), when the API names it. */
+  duplicateInvoiceId?: string;
 };
 
 /** What the delete action returns: gone, or the server's 409 text (the invoice is matched). */

@@ -18,7 +18,7 @@ import {
   InvoiceStatusTabs,
   NewInvoiceButton,
 } from "@/components/invoices/invoice-filters";
-import { useCounterpartyName } from "@/components/invoices/invoice-hooks";
+import { useCounterpartyLabel } from "@/components/invoices/invoice-hooks";
 import { OutstandingBand } from "@/components/invoices/outstanding-band";
 import { QueryErrorBoundary } from "@/components/query-error-boundary";
 import { Button } from "@/components/ui/button";
@@ -258,7 +258,7 @@ const EMPTY_TABS = {
 
 function NoInvoices({ businessId, filters }: { businessId: string; filters: InvoiceFilters }) {
   const { href } = useFilterUrl(PAGE);
-  const counterpartyName = useCounterpartyName(businessId, filters);
+  const counterpartyName = useCounterpartyLabel(businessId, filters.counterparty_id);
   const { status, direction, q, from, to, counterparty_id } = filters;
   const filtered = Boolean(direction || q || from || to || counterparty_id);
 
