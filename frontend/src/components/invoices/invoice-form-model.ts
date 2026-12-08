@@ -45,8 +45,6 @@ export type InvoiceActionData = {
 /** What the delete action returns: gone, or the server's 409 text (the invoice is matched). */
 export type DeleteInvoiceResult = { deleted: true } | { refused: string };
 
-export const CURRENCIES = ["CAD", "USD", "EUR", "GBP"] as const;
-
 export const LIMITS = { counterparty_name: 200, invoice_number: 100, notes: 2000 } as const;
 
 export const TOTAL_MESSAGE = "Use at most 2 decimal places. The total must also be more than 0.";

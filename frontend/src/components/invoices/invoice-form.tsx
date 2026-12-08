@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Schemas } from "@/lib/api";
+import { currencyOptions } from "@/lib/currencies";
 import { formatInvoiceMoney as money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useBusinessCurrency } from "@/queries/businesses";
@@ -27,7 +28,6 @@ import { FileSection } from "./file-section";
 import { FormField } from "./form-field";
 import { fieldControlClass, selectClass } from "./form-styles";
 import {
-  CURRENCIES,
   INVOICE_FORM_ID,
   LIMITS,
   emptyInvoiceValues,
@@ -234,9 +234,7 @@ export function InvoiceForm({
   const party = values.direction === "receivable" ? "customer" : "vendor";
   // New receivables only: an existing invoice already has its number.
   const canSuggest = !invoice && values.direction === "receivable";
-  const currencies: string[] = CURRENCIES.includes(values.currency as (typeof CURRENCIES)[number])
-    ? [...CURRENCIES]
-    : [...CURRENCIES, values.currency];
+  const currencies = currencyOptions(values.currency);
   const errorCount = Object.keys(actionData?.errors ?? {}).length;
 
   return (
