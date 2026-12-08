@@ -1,4 +1,4 @@
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, LoaderFunctionArgs, ShouldRevalidateFunctionArgs } from "react-router";
 import {
   DUE_BEFORE_ISSUE_MESSAGE,
   DUPLICATE_MESSAGE,
@@ -7,6 +7,7 @@ import {
   readInvoiceForm,
   sameDecimal,
   validateInvoiceForm,
+  type DeleteInvoiceResult,
   type InvoiceActionData,
   type InvoiceFormErrors,
   type InvoiceFormValues,
@@ -150,7 +151,36 @@ function changes(values: InvoiceFormValues, current: Schemas["InvoiceDetail"]): 
   return patch;
 }
 
-export async function updateInvoiceAction({ request, params }: ActionFunctionArgs) {
+/**
+ * `DELETE` on `/invoices/:invoiceId` (the delete dialog's fetcher, from the list or the sheet).
+ * 409 means the invoice still has a confirmed match: the dialog explains how to unmatch it.
+ */
+async function deleteInvoice(businessId: string, invoiceId: string): Promise<DeleteInvoiceResult> {
+  try {
+    await apiFetch<void>(`${invoicesPath(businessId)}/${encodeURIComponent(invoiceId)}`, { method: "DELETE" });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409)
+      return { refused: apiErrorMessage(error, "Unmatch this invoice before deleting it") };
+    throw error;
+  }
+  await invalidateInvoiceData(queryClient, businessId);
+  toast.add({ type: "success", title: "Invoice deleted" });
+  return { deleted: true };
+}
+
+/** The edit route's action: `DELETE` deletes the invoice, anything else saves the form. */
+export async function invoiceAction(args: ActionFunctionArgs) {
+  if (args.request.method === "DELETE") return deleteInvoice(args.params.businessId!, args.params.invoiceId!);
+  return updateInvoiceAction(args);
+}
+
+/** After a delete, don't reload the (now missing) invoice while its sheet slides out. */
+export function invoiceShouldRevalidate({ actionResult, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  if (actionResult && typeof actionResult === "object" && "deleted" in actionResult) return false;
+  return defaultShouldRevalidate;
+}
+
+async function updateInvoiceAction({ request, params }: ActionFunctionArgs) {
   const businessId = params.businessId!;
   const invoiceId = params.invoiceId!;
   const form = await request.formData();

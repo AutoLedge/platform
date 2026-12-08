@@ -1,38 +1,18 @@
 // Cells of the invoices table (SPEC-N23 §2 → Cells). Every state pairs an icon with a word.
-import { useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import {
   ArrowDownLeftIcon,
   ArrowUpRightIcon,
   CheckIcon,
   CircleAlertIcon,
-  DownloadIcon,
-  EllipsisIcon,
   PaperclipIcon,
-  PencilIcon,
-  RefreshCwIcon,
-  Trash2Icon,
-  XIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { toast } from "@/components/ui/toast";
 import type { Schemas } from "@/lib/api";
 import { daysOverdue } from "@/lib/date-ranges";
 import { formatInvoiceMoney as money, formatShortDate, parseLocalDate } from "@/lib/format";
-import { queryClient } from "@/lib/query-client";
-import { checkXlsx, uploadInvoiceFile } from "@/queries/invoice-files";
-import { describeFileError, startDownload } from "./invoice-file-actions";
-import { setPendingFile } from "./pending-files";
-import { RemoveFileDialog } from "./remove-file-dialog";
+import { startDownload } from "./invoice-file-actions";
 
 type Invoice = Schemas["InvoiceResponse"];
 
@@ -146,121 +126,5 @@ export function FileCell({ invoice }: { invoice: Invoice }) {
     >
       <PaperclipIcon />
     </Button>
-  );
-}
-
-/** Attaches a file from the row menu: no form is open, so it uploads straight away, unparsed. */
-async function attachFromRow(businessId: string, invoice: Invoice, file: File) {
-  const refused = checkXlsx(file, "attached");
-  if (refused) {
-    toast.add({ type: "error", title: refused.title, description: refused.detail });
-    return;
-  }
-  try {
-    await uploadInvoiceFile(queryClient, businessId, invoice.id, file);
-    toast.add({ type: "success", title: `File attached to ${invoice.invoice_number}` });
-  } catch (error) {
-    const problem = describeFileError(error);
-    toast.add({ type: "error", title: problem.title, description: problem.detail });
-  }
-}
-
-/** The row's ⋯ menu (SPEC-N23 §7). Delete arrives with N23.5. */
-export function RowActions({ invoice }: { invoice: Invoice }) {
-  const navigate = useNavigate();
-  const { search } = useLocation();
-  const businessId = useParams().businessId!;
-  const picker = useRef<HTMLInputElement>(null);
-  const [picking, setPicking] = useState<"attach" | "replace">("attach");
-  const [removing, setRemoving] = useState(false);
-  const edit = () => navigate({ pathname: encodeURIComponent(invoice.id), search });
-
-  function pick(mode: "attach" | "replace") {
-    setPicking(mode);
-    picker.current?.click();
-  }
-
-  function picked(file: File) {
-    if (picking === "attach") {
-      void attachFromRow(businessId, invoice, file);
-      return;
-    }
-    // Replace re-reads the file (Sebastian, 2026-12-07): the edit sheet parses it, asks before
-    // changing fields, and uploads it with Save changes. Type and size are checked there too.
-    setPendingFile(invoice.id, { file, kind: "incoming" });
-    edit();
-  }
-
-  return (
-    <>
-      <input
-        ref={picker}
-        type="file"
-        accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        className="hidden"
-        tabIndex={-1}
-        aria-hidden="true"
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          event.target.value = "";
-          if (file) picked(file);
-        }}
-      />
-      {invoice.has_file && (
-        <RemoveFileDialog
-          businessId={businessId}
-          invoice={{ id: invoice.id, invoice_number: invoice.invoice_number }}
-          open={removing}
-          onOpenChange={setRemoving}
-        />
-      )}
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon"
-              className="text-muted-foreground"
-              aria-label={`Actions for ${invoice.invoice_number}`}
-            />
-          }
-        >
-          <EllipsisIcon />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-52">
-          <DropdownMenuItem onClick={edit}>
-            <PencilIcon />
-            Edit invoice
-            <DropdownMenuShortcut>↵</DropdownMenuShortcut>
-          </DropdownMenuItem>
-          {invoice.has_file ? (
-            <>
-              <DropdownMenuItem onClick={() => void startDownload(businessId, invoice.id)}>
-                <DownloadIcon />
-                Download file
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => pick("replace")}>
-                <RefreshCwIcon />
-                Replace file…
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setRemoving(true)}>
-                <XIcon />
-                Remove file
-              </DropdownMenuItem>
-            </>
-          ) : (
-            <DropdownMenuItem onClick={() => pick("attach")}>
-              <PaperclipIcon />
-              Attach a file…
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" disabled>
-            <Trash2Icon />
-            Delete invoice…
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </>
   );
 }

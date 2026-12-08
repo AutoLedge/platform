@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useActionData, useLocation, useNavigate, useParams } from "react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
+import { DeleteInvoiceDialog } from "@/components/invoices/delete-invoice-dialog";
 import { InvoiceForm } from "@/components/invoices/invoice-form";
 import { firstInvoiceField, type InvoiceActionData } from "@/components/invoices/invoice-form-model";
 import { getPendingFile, setPendingFile, usePendingFile } from "@/components/invoices/pending-files";
@@ -44,6 +45,7 @@ function InvoiceSheet({ businessId, invoice }: { businessId: string; invoice?: S
   const { search } = useLocation();
   const [open, setOpen] = useState(true);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [dirty, setDirty] = useState(false);
   const onDirtyChange = useCallback((value: boolean) => setDirty(value), []);
 
@@ -119,10 +121,25 @@ function InvoiceSheet({ businessId, invoice }: { businessId: string; invoice?: S
             businessId={businessId}
             invoice={invoice}
             onCancel={requestClose}
+            onDelete={() => setConfirmDelete(true)}
             onDirtyChange={onDirtyChange}
           />
         </SheetContent>
       </Sheet>
+
+      {invoice && (
+        <DeleteInvoiceDialog
+          businessId={businessId}
+          invoice={invoice}
+          open={confirmDelete}
+          onOpenChange={setConfirmDelete}
+          // Gone: slide out without asking about unsaved edits, replacing this entry in history.
+          onDeleted={() => {
+            setSavedAndClosing(true);
+            setOpen(false);
+          }}
+        />
+      )}
 
       <Dialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
         <DialogContent showCloseButton={false}>

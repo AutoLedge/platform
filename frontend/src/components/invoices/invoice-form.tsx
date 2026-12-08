@@ -39,7 +39,6 @@ import {
   type InvoiceFormValues,
 } from "./invoice-form-model";
 import { retryAttach } from "./invoice-file-actions";
-import { NotYet } from "./not-yet";
 import { OverwriteDialog } from "./overwrite-dialog";
 import { getPendingFile, setPendingFile, usePendingFile } from "./pending-files";
 import { useInvoiceImport, type ImportReview } from "./use-invoice-import";
@@ -137,11 +136,14 @@ export function InvoiceForm({
   businessId,
   invoice,
   onCancel,
+  onDelete,
   onDirtyChange,
 }: {
   businessId: string;
   invoice?: Invoice;
   onCancel: () => void;
+  /** Edit only: opens the delete dialog, which the sheet owns. */
+  onDelete?: () => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const { pathname, search } = useLocation();
@@ -512,14 +514,11 @@ export function InvoiceForm({
       )}
 
       <div className="flex items-center gap-2 border-t border-border bg-background px-5 py-3">
-        {invoice && (
-          // Delete arrives with N23.5.
-          <NotYet>
-            <Button type="button" variant="outline" size="lg" className="text-destructive" disabled>
-              <Trash2Icon data-icon="inline-start" />
-              Delete invoice
-            </Button>
-          </NotYet>
+        {invoice && onDelete && (
+          <Button type="button" variant="outline" size="lg" className="text-destructive" onClick={onDelete}>
+            <Trash2Icon data-icon="inline-start" />
+            Delete invoice
+          </Button>
         )}
         <span className="flex-1" />
         <Button type="button" variant="outline" size="lg" onClick={onCancel}>

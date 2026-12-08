@@ -9,9 +9,9 @@ import {
   DueCell,
   FileCell,
   InvoiceNumberLink,
-  RowActions,
   StatusCell,
 } from "@/components/invoices/invoice-cells";
+import { InvoiceRow } from "@/components/invoices/invoice-row";
 import {
   ImportButton,
   InvoiceFilterRow,
@@ -188,7 +188,7 @@ function InvoiceTable({ businessId, filters }: { businessId: string; filters: In
       ) : (
         <InvoiceTableFrame>
           {rows.map((invoice) => (
-            <TableRow key={invoice.id}>
+            <InvoiceRow key={invoice.id} invoice={invoice}>
               <TableCell>
                 <InvoiceNumberLink invoice={invoice} />
               </TableCell>
@@ -215,10 +215,7 @@ function InvoiceTable({ businessId, filters }: { businessId: string; filters: In
               <TableCell className="px-1 py-0">
                 <FileCell invoice={invoice} />
               </TableCell>
-              <TableCell className="py-0 pr-2 pl-0">
-                <RowActions invoice={invoice} />
-              </TableCell>
-            </TableRow>
+            </InvoiceRow>
           ))}
         </InvoiceTableFrame>
       )}
