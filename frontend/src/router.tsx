@@ -19,6 +19,9 @@ import { invoicesLoader } from "@/routes/invoices/invoices-loaders";
 import { createInvoiceAction, invoiceAction, invoiceLoader, invoiceShouldRevalidate } from "@/routes/invoices/invoice-actions";
 import { connectionsLoader } from "@/routes/connections/connections-loaders";
 import { plaidRouteAction } from "@/routes/connections/plaid-actions";
+import { overviewLoader } from "@/routes/overview/overview-loaders";
+import { reconciliationRouteAction } from "@/routes/reconciliation/reconciliation-actions";
+import { reconciliationLoader } from "@/routes/reconciliation/reconciliation-loaders";
 import { pageModules } from "@/routes/shell/page-modules";
 
 /**
@@ -71,13 +74,16 @@ export const router = createBrowserRouter([
             path: "b/:businessId",
             loader: businessLoader, // 404 → ErrorPage "Not found"
             children: [
-              { index: true, lazy: lazyComponent(pageModules.overview), handle: { title: "Overview" } satisfies RouteHandle },
-              { path: "reconciliation", lazy: lazyComponent(pageModules.reconciliation), handle: { title: "Reconciliation" } satisfies RouteHandle },
-              { path: "transactions", lazy: lazyComponent(pageModules.transactions), loader: transactionsLoader, handle: { title: "Transactions" } satisfies RouteHandle },
+              { index: true, lazy: lazyComponent(pageModules.overview), loader: overviewLoader, handle: { title: "Overview" } satisfies RouteHandle },
+              { path: "reconciliation", lazy: lazyComponent(pageModules.reconciliation), loader: reconciliationLoader, action: reconciliationRouteAction, handle: { title: "Reconciliation" } satisfies RouteHandle },
+              // Both lists match and unmatch through the same action (Find match, the row menu).
+              { path: "transactions", lazy: lazyComponent(pageModules.transactions), loader: transactionsLoader, action: reconciliationRouteAction, handle: { title: "Transactions" } satisfies RouteHandle },
               {
                 path: "invoices",
                 lazy: lazyComponent(pageModules.invoices),
                 loader: invoicesLoader,
+                // The list route had no action; the sheet's child routes keep their own.
+                action: reconciliationRouteAction,
                 handle: { title: "Invoices" } satisfies RouteHandle,
                 // The create / edit sheet opens over the list, which stays rendered behind it.
                 children: [

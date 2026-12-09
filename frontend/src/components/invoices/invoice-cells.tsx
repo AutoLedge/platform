@@ -1,12 +1,7 @@
 // Cells of the invoices table (SPEC-N23 §2 → Cells). Every state pairs an icon with a word.
 import { Link, useLocation, useParams } from "react-router";
-import {
-  ArrowDownLeftIcon,
-  ArrowUpRightIcon,
-  CheckIcon,
-  CircleAlertIcon,
-  PaperclipIcon,
-} from "lucide-react";
+import { ArrowDownLeftIcon, ArrowUpRightIcon, CircleAlertIcon, PaperclipIcon } from "lucide-react";
+import { MatchStatus } from "@/components/reconciliation/match-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { Schemas } from "@/lib/api";
@@ -77,41 +72,11 @@ export function StatusCell({
   remaining?: boolean;
 }) {
   const businessCurrency = useBusinessCurrency(useParams().businessId!);
-  switch (invoice.reconciliation_status) {
-    case "unmatched":
-      return (
-        <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="flex size-4 flex-none items-center justify-center">
-            <span className="size-2 rounded-full border-[1.5px] border-destructive" />
-          </span>
-          <Badge variant="negative-tint" className="rounded-xs">
-            Unmatched
-          </Badge>
-        </span>
-      );
-    case "partial":
-      return (
-        <span className="inline-flex min-w-0 items-center gap-1.5">
-          <svg viewBox="0 0 24 24" className="size-4 flex-none text-foreground" aria-hidden="true">
-            <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor" />
-          </svg>
-          <Badge className="rounded-xs bg-surface-hover text-foreground">Partial</Badge>
-          {remaining && (
-            <span className="truncate text-xs text-muted-foreground">
-              {money(invoice.remaining, invoice.currency, businessCurrency)} left
-            </span>
-          )}
-        </span>
-      );
-    case "matched":
-      return (
-        <span className="inline-flex items-center gap-1.5">
-          <CheckIcon className="size-4 text-positive" strokeWidth={2} aria-hidden="true" />
-          <span className="text-xs font-medium">Matched</span>
-        </span>
-      );
-  }
+  const detail =
+    remaining && invoice.reconciliation_status === "partial"
+      ? `${money(invoice.remaining, invoice.currency, businessCurrency)} left`
+      : undefined;
+  return <MatchStatus status={invoice.reconciliation_status} detail={detail} />;
 }
 
 /** Paperclip when a file is attached (it downloads the file), "–" otherwise. */

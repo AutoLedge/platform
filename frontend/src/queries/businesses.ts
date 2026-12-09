@@ -32,6 +32,11 @@ export function useBusinessCurrency(businessId: string) {
   return useSuspenseQuery(businessQuery(businessId)).data.currency;
 }
 
+/** For components: the business itself (name, currency…), from the cache businessLoader filled. */
+export function useBusiness(businessId: string) {
+  return useSuspenseQuery(businessQuery(businessId)).data;
+}
+
 /** For route actions, which can't use hooks. */
 export async function businessCurrencyFor(businessId: string) {
   return (await queryClient.ensureQueryData(businessQuery(businessId))).currency;

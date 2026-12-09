@@ -20,6 +20,7 @@ import { formatAccount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { invoiceQuery } from "@/queries/invoices";
 import { accountsQuery } from "@/queries/plaid";
+import { reconciliationSummaryQuery } from "@/queries/reconciliation";
 import type { TransactionFilters } from "@/queries/transactions";
 
 const PAGE = "transactions";
@@ -58,19 +59,34 @@ export function AccountsFilter({ businessId, accountId }: { businessId: string; 
   );
 }
 
-// ── Status tabs → pending ──
+// ── Status tabs → reconciliation ──
 
-export function StatusTabs({ pending }: { pending: TransactionFilters["pending"] }) {
+export function TransactionStatusTabs({
+  businessId,
+  reconciliation,
+}: {
+  businessId: string;
+  reconciliation: TransactionFilters["reconciliation"];
+}) {
+  // Counts cover the whole business, so they come from the summary, not from the loaded rows.
+  const { data, isPending } = useQuery(reconciliationSummaryQuery(businessId));
+  const counts = data?.transactions;
+  const count = (n: number | undefined) => (isPending ? ("loading" as const) : n);
+  // Integer counts, not money: adding them here is fine.
+  const all = counts && counts.unmatched + counts.partial + counts.matched + counts.no_invoice_needed + counts.pending;
   return (
     <StatusTabLinks
       page={PAGE}
-      param="pending"
-      current={pending}
-      label="Status"
+      param="reconciliation"
+      current={reconciliation}
+      label="Match status"
       tabs={[
-        { label: "All", value: undefined },
-        { label: "Pending", value: "true" },
-        { label: "Posted", value: "false" },
+        { label: "All", value: undefined, count: count(all) },
+        { label: "Unmatched", value: "unmatched", count: count(counts?.unmatched) },
+        { label: "Partial", value: "partial", count: count(counts?.partial) },
+        { label: "Matched", value: "matched", count: count(counts?.matched) },
+        { label: "No invoice needed", value: "no_invoice_needed", count: count(counts?.no_invoice_needed) },
+        { label: "Pending", value: "pending", count: count(counts?.pending) },
       ]}
     />
   );

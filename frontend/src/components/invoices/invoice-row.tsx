@@ -3,7 +3,17 @@
 // dropdown, so one list of `DropdownMenuItem`s serves both.
 import { useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { DownloadIcon, EllipsisIcon, PaperclipIcon, PencilIcon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  DownloadIcon,
+  EllipsisIcon,
+  PaperclipIcon,
+  PencilIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
+import { FindMatchDialog } from "@/components/reconciliation/find-match-dialog";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
@@ -62,6 +72,7 @@ export function InvoiceRow({ invoice, children }: { invoice: Invoice; children: 
   const [picking, setPicking] = useState<"attach" | "replace">("attach");
   const [removing, setRemoving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [finding, setFinding] = useState(false);
   const edit = () => navigate({ pathname: encodeURIComponent(invoice.id), search });
 
   function pick(mode: "attach" | "replace") {
@@ -80,8 +91,19 @@ export function InvoiceRow({ invoice, children }: { invoice: Invoice; children: 
     edit();
   }
 
+  const canFind = invoice.reconciliation_status !== "matched";
+
   const items = (
     <>
+      {canFind && (
+        <>
+          <DropdownMenuItem onClick={() => setFinding(true)}>
+            <SearchIcon />
+            Find match…
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>
+      )}
       <DropdownMenuItem onClick={edit}>
         <PencilIcon />
         Edit invoice
@@ -167,6 +189,14 @@ export function InvoiceRow({ invoice, children }: { invoice: Invoice; children: 
         />
       )}
       <DeleteInvoiceDialog businessId={businessId} invoice={invoice} open={deleting} onOpenChange={setDeleting} />
+      {canFind && (
+        <FindMatchDialog
+          subject={{ kind: "invoice", invoice }}
+          open={finding}
+          onOpenChange={setFinding}
+          actionPath={`/b/${businessId}/invoices`}
+        />
+      )}
     </>
   );
 }

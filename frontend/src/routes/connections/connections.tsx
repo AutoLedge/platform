@@ -1,8 +1,9 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
-import { useFetcher, useParams } from 'react-router'
+import { useFetcher, useNavigate, useParams } from 'react-router'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import type { Schemas } from '@/lib/api'
 import { formatDate, formatDateTime, formatMask, formatMoney } from '@/lib/format'
+import { needsAttentionCountText, reconciliationPath } from '@/lib/reconciliation'
 import { businessQuery, useBusinessCurrency } from '@/queries/businesses'
 import { accountsQuery, plaidItemsQuery } from '@/queries/plaid'
 import PlaidLinkButton from '@/components/PlaidLinkButton'
@@ -132,6 +133,8 @@ function ConnectionsList({ businessId }: { businessId: string }) {
 // ── One connection ──
 
 function ConnectionCard({ item, isOwner }: { item: PlaidItem; isOwner: boolean }) {
+  const businessId = useParams().businessId!
+  const navigate = useNavigate()
   const refresh = useFetcher<PlaidActionResult>()
   const syncing = refresh.state !== 'idle'
   const result = !syncing ? refresh.data : undefined
@@ -145,13 +148,28 @@ function ConnectionCard({ item, isOwner }: { item: PlaidItem; isOwner: boolean }
     if (!result?.ok || result.intent !== 'refresh' || announced.current === result) return
     announced.current = result
     const upToDate = result.added === 0 && result.modified === 0 && result.removed === 0
-    toast.add({
-      type: 'success',
-      title: upToDate
-        ? `${name} is up to date`
-        : `${name} synced: ${result.added} new, ${result.modified} updated, ${result.removed} removed`,
+    const title = upToDate
+      ? `${name} is up to date`
+      : `${name} synced: ${result.added} new, ${result.modified} updated, ${result.removed} removed`
+    const flagged = result.needsAttention?.new ?? 0
+    if (flagged === 0) {
+      toast.add({ type: 'success', title })
+      return
+    }
+    // The sync made some confirmed matches untrue: point to where they can be unmatched.
+    const id = toast.add({
+      type: 'warning',
+      title,
+      description: needsAttentionCountText(flagged),
+      actionProps: {
+        children: 'Review',
+        onClick: () => {
+          toast.close(id)
+          navigate(reconciliationPath(businessId, 'attention'))
+        },
+      },
     })
-  }, [result, name])
+  }, [result, name, businessId, navigate])
 
   return (
     <article className="ledger-card connection-card" aria-labelledby={headingId}>

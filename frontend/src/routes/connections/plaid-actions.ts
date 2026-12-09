@@ -16,7 +16,16 @@ export type PlaidIntent =
 export type PlaidActionResult =
   | { ok: true; intent: "link-token"; linkToken: string }
   | { ok: true; intent: "connect" }
-  | { ok: true; intent: "refresh"; itemId: string; added: number; modified: number; removed: number }
+  | {
+      ok: true;
+      intent: "refresh";
+      itemId: string;
+      added: number;
+      modified: number;
+      removed: number;
+      /** Matches this sync made untrue (`new`) and all flagged now; null when the API sends none. */
+      needsAttention: Schemas["NeedsAttentionNotice"] | null;
+    }
   | { ok: true; intent: "remove"; itemId: string }
   | { ok: false; intent: string; itemId?: string; error: string };
 
@@ -83,11 +92,17 @@ export async function handlePlaidIntent(
         return { ok: true, intent: "connect" };
       }
       case "refresh": {
-        const { added, modified, removed } = await apiFetch<Schemas["SyncResponse"]>(`${itemPath}/sync`, {
-          method: "POST",
-        });
+        const sync = await apiFetch<Schemas["SyncResponse"]>(`${itemPath}/sync`, { method: "POST" });
         await invalidateBankData(queryClient, businessId);
-        return { ok: true, intent: "refresh", itemId: payload.item_id, added, modified, removed };
+        return {
+          ok: true,
+          intent: "refresh",
+          itemId: payload.item_id,
+          added: sync.added,
+          modified: sync.modified,
+          removed: sync.removed,
+          needsAttention: sync.needs_attention ?? null,
+        };
       }
       case "remove": {
         await apiFetch<void>(itemPath, { method: "DELETE" });

@@ -149,3 +149,14 @@ export async function invalidateInvoiceData(client: QueryClient, businessId: str
     client.invalidateQueries({ queryKey: counterpartyKeys.all(businessId) }),
   ]);
 }
+
+/**
+ * After any match decision, unmatch or No-invoice-needed write: the invoice data above plus every
+ * reconciliation read (summary, suggestions, candidates, needs attention).
+ */
+export async function invalidateReconciliationData(client: QueryClient, businessId: string): Promise<void> {
+  await Promise.all([
+    invalidateInvoiceData(client, businessId),
+    client.invalidateQueries({ queryKey: reconciliationKeys.all(businessId) }),
+  ]);
+}

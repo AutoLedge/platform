@@ -2,6 +2,7 @@ import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { apiFetch, type Schemas } from "@/lib/api";
 import { businessKeys } from "@/queries/businesses";
 import { forecastKeys } from "@/queries/forecast";
+import { reconciliationKeys } from "@/queries/reconciliation";
 import { transactionKeys } from "@/queries/transactions";
 
 export const plaidKeys = {
@@ -31,12 +32,16 @@ export const accountsQuery = (businessId: string) =>
       ),
   });
 
-/** After connect, remove or refresh: everything bank-related for this business. */
+/**
+ * After connect, remove or refresh: everything bank-related for this business, including the
+ * reconciliation reads (new or changed transactions change suggestions and needs attention).
+ */
 export async function invalidateBankData(client: QueryClient, businessId: string): Promise<void> {
   await Promise.all([
     client.invalidateQueries({ queryKey: plaidKeys.items(businessId) }),
     client.invalidateQueries({ queryKey: plaidKeys.accounts(businessId) }),
     client.invalidateQueries({ queryKey: transactionKeys.all(businessId) }),
     client.invalidateQueries({ queryKey: forecastKeys.all(businessId) }),
+    client.invalidateQueries({ queryKey: reconciliationKeys.all(businessId) }),
   ]);
 }
