@@ -1,5 +1,14 @@
-import { Form, Link, redirect, useActionData, useNavigation, useSearchParams, type ActionFunctionArgs } from 'react-router'
+import { Form, redirect, useActionData, useNavigation, useSearchParams, type ActionFunctionArgs } from 'react-router'
 import AuthFrame from '@/components/AuthFrame'
+import { AuthAlert } from '@/components/auth/auth-alert'
+import { AuthCardHeader } from '@/components/auth/auth-card-header'
+import { AuthField } from '@/components/auth/auth-field'
+import { AuthFooter } from '@/components/auth/auth-footer'
+import { AuthNotice } from '@/components/auth/auth-notice'
+import { authInputClass } from '@/components/auth/auth-styles'
+import { AuthSubmitButton } from '@/components/auth/auth-submit-button'
+import { PasswordInput } from '@/components/auth/password-input'
+import { Input } from '@/components/ui/input'
 import { safeRedirect } from '@/lib/auth'
 import { queryClient } from '@/lib/query-client'
 import { supabase, SUPABASE_CONFIG_MESSAGE } from '@/lib/supabase'
@@ -25,27 +34,26 @@ export default function Login() {
 
   return (
     <AuthFrame>
-      <div className="auth-heading">
-        <h1>Welcome back</h1>
-        <p>Sign in to your workspace</p>
-      </div>
-      <Form method="post" className="auth-form">
+      <AuthCardHeader title="Welcome back" subtitle="Sign in to your workspace" />
+      <Form method="post" className="flex flex-col gap-6">
         <input type="hidden" name="from" value={searchParams.get('from') ?? '/'} />
-        <div className="auth-field">
-          <label htmlFor="login-email">Work email</label>
-          <input id="login-email" name="email" type="email" autoComplete="email" placeholder="you@business.com" required />
+        {actionData?.error && <AuthAlert>{actionData.error}</AuthAlert>}
+        <div className="flex flex-col gap-4">
+          <AuthField id="login-email" label="Work email">
+            {(control) => (
+              <Input {...control} name="email" type="email" autoComplete="email" placeholder="you@business.com" required className={authInputClass} />
+            )}
+          </AuthField>
+          <AuthField id="login-password" label="Password">
+            {(control) => (
+              <PasswordInput {...control} name="password" autoComplete="current-password" placeholder="Enter your password" required />
+            )}
+          </AuthField>
         </div>
-        <div className="auth-field">
-          <label htmlFor="login-password">Password</label>
-          <input id="login-password" name="password" type="password" autoComplete="current-password" placeholder="Enter your password" required />
-        </div>
-        {actionData?.error && <p className="auth-error" role="alert">{actionData.error}</p>}
-        <button className="auth-submit" type="submit" disabled={!supabase || navigation.state === 'submitting'}>
-          {navigation.state === 'submitting' ? 'Signing in…' : 'Sign in'}
-        </button>
+        <AuthSubmitButton label="Sign in" pendingLabel="Signing in…" pending={navigation.state === 'submitting'} disabled={!supabase} />
       </Form>
-      {!supabase && <p className="auth-config-notice" role="status">{SUPABASE_CONFIG_MESSAGE}</p>}
-      <div className="auth-switch"><span>New to AutoLedge?</span> <Link to="/signup">Create account</Link></div>
+      {!supabase && <AuthNotice>{SUPABASE_CONFIG_MESSAGE}</AuthNotice>}
+      <AuthFooter prompt="New to AutoLedge?" linkText="Create account" to="/signup" />
     </AuthFrame>
   )
 }

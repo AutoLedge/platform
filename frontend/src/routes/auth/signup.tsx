@@ -1,10 +1,26 @@
-import { Form, Link, redirect, useActionData, useNavigation, useSearchParams, type ActionFunctionArgs } from 'react-router'
+import { Form, redirect, useActionData, useNavigation, useSearchParams, type ActionFunctionArgs } from 'react-router'
 import AuthFrame from '@/components/AuthFrame'
+import { AuthAlert } from '@/components/auth/auth-alert'
+import { AuthCardHeader } from '@/components/auth/auth-card-header'
+import { AuthField } from '@/components/auth/auth-field'
+import { AuthFieldMessage } from '@/components/auth/auth-field-message'
+import { AuthFooter } from '@/components/auth/auth-footer'
+import { AuthNotice } from '@/components/auth/auth-notice'
+import { authInputClass } from '@/components/auth/auth-styles'
+import { AuthSubmitButton } from '@/components/auth/auth-submit-button'
+import { PasswordInput } from '@/components/auth/password-input'
+import { Input } from '@/components/ui/input'
 import { safeRedirect } from '@/lib/auth'
 import { queryClient } from '@/lib/query-client'
 import { supabase, SUPABASE_CONFIG_MESSAGE } from '@/lib/supabase'
+import { cn, focusRing } from '@/lib/utils'
 
-export async function signupAction({ request }: ActionFunctionArgs) {
+const MIN_PASSWORD_LENGTH = 12
+
+type FieldErrors = Partial<Record<'firstName' | 'lastName' | 'email' | 'password' | 'terms', string>>
+type SignupResult = { error: string | null; checkEmail: boolean; fieldErrors?: FieldErrors }
+
+export async function signupAction({ request }: ActionFunctionArgs): Promise<SignupResult> {
   const form = await request.formData()
   if (!supabase) return { error: SUPABASE_CONFIG_MESSAGE, checkEmail: false }
 
@@ -12,9 +28,14 @@ export async function signupAction({ request }: ActionFunctionArgs) {
   const lastName = String(form.get('lastName') ?? '').trim()
   const email = String(form.get('email') ?? '').trim()
   const password = String(form.get('password') ?? '')
-  if (!firstName || !lastName || !email || password.length < 12 || form.get('terms') !== 'on') {
-    return { error: 'Complete all fields, use a password with at least 12 characters, and accept the terms.', checkEmail: false }
-  }
+
+  const fieldErrors: FieldErrors = {}
+  if (!firstName) fieldErrors.firstName = 'Enter your first name.'
+  if (!lastName) fieldErrors.lastName = 'Enter your last name.'
+  if (!email) fieldErrors.email = 'Enter your work email.'
+  if (password.length < MIN_PASSWORD_LENGTH) fieldErrors.password = `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`
+  if (form.get('terms') !== 'on') fieldErrors.terms = 'Accept the terms to continue.'
+  if (Object.keys(fieldErrors).length > 0) return { error: null, checkEmail: false, fieldErrors }
 
   const { data, error } = await supabase.auth.signUp({
     email,
@@ -42,52 +63,77 @@ export default function Signup() {
   const actionData = useActionData<typeof signupAction>()
   const navigation = useNavigation()
   const [searchParams] = useSearchParams()
+  const fieldErrors = actionData?.fieldErrors ?? {}
 
   if (actionData?.checkEmail) {
     return (
       <AuthFrame variant="signup">
-        <div className="auth-heading">
-          <h1>Check your email</h1>
-          <p>We sent a confirmation link to finish creating your account.</p>
-        </div>
-        <div className="auth-switch auth-completion-link"><Link to="/login">Return to sign in</Link></div>
+        <AuthCardHeader title="Check your email" subtitle="We sent a confirmation link to finish creating your account." />
+        <AuthFooter linkText="Return to sign in" to="/login" />
       </AuthFrame>
     )
   }
 
   return (
     <AuthFrame variant="signup">
-      <div className="auth-heading">
-        <h1>Create your account</h1>
-        <p>You’ll set up or join a business next.</p>
-      </div>
-      <Form method="post" className="auth-form">
+      <AuthCardHeader title="Create your account" subtitle="You’ll set up or join a business next." />
+      <Form method="post" noValidate className="flex flex-col gap-6">
         <input type="hidden" name="from" value={searchParams.get('from') ?? '/'} />
-        <div className="signup-name-grid">
-          <div className="auth-field"><label htmlFor="signup-first-name">First name</label><input id="signup-first-name" name="firstName" autoComplete="given-name" required /></div>
-          <div className="auth-field"><label htmlFor="signup-last-name">Last name</label><input id="signup-last-name" name="lastName" autoComplete="family-name" required /></div>
+        {actionData?.error && <AuthAlert>{actionData.error}</AuthAlert>}
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-3">
+            <AuthField id="signup-first-name" label="First name" error={fieldErrors.firstName}>
+              {(control) => <Input {...control} name="firstName" autoComplete="given-name" required className={authInputClass} />}
+            </AuthField>
+            <AuthField id="signup-last-name" label="Last name" error={fieldErrors.lastName}>
+              {(control) => <Input {...control} name="lastName" autoComplete="family-name" required className={authInputClass} />}
+            </AuthField>
+          </div>
+          <AuthField
+            id="signup-email"
+            label="Work email"
+            helper="Use the address your business invitations are sent to."
+            error={fieldErrors.email}
+          >
+            {(control) => (
+              <Input {...control} name="email" type="email" autoComplete="email" placeholder="you@business.com" required className={authInputClass} />
+            )}
+          </AuthField>
+          <AuthField
+            id="signup-password"
+            label="Password"
+            helper={`Use at least ${MIN_PASSWORD_LENGTH} characters.`}
+            error={fieldErrors.password}
+          >
+            {(control) => (
+              <PasswordInput {...control} name="password" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} required />
+            )}
+          </AuthField>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="signup-terms" className="flex cursor-pointer items-start gap-2.5 text-[13px]/[18px] text-foreground">
+              <input
+                id="signup-terms"
+                name="terms"
+                type="checkbox"
+                required
+                aria-invalid={fieldErrors.terms ? true : undefined}
+                aria-describedby={fieldErrors.terms ? 'signup-terms-message' : undefined}
+                className={cn('mt-px size-4 flex-none cursor-pointer accent-primary', focusRing)}
+              />
+              <span>I agree to the Terms of Service and Privacy Policy.</span>
+            </label>
+            <AuthFieldMessage id="signup-terms-message" error={fieldErrors.terms} />
+          </div>
         </div>
-        <div className="auth-field">
-          <label htmlFor="signup-email">Work email</label>
-          <input id="signup-email" name="email" type="email" autoComplete="email" placeholder="you@business.com" aria-describedby="signup-email-hint" required />
-          <span className="auth-field-hint" id="signup-email-hint">Use the address your business invitations are sent to.</span>
-        </div>
-        <div className="auth-field">
-          <label htmlFor="signup-password">Password</label>
-          <input id="signup-password" name="password" type="password" autoComplete="new-password" minLength={12} aria-describedby="password-rules" required />
-          <span className="auth-field-hint" id="password-rules">Use at least 12 characters.</span>
-        </div>
-        <label className="terms-option" htmlFor="signup-terms">
-          <input id="signup-terms" name="terms" type="checkbox" required />
-          <span>I agree to the Terms of Service and Privacy Policy.</span>
-        </label>
-        {actionData?.error && <p className="auth-error" role="alert">{actionData.error}</p>}
-        <button className="auth-submit" type="submit" disabled={!supabase || navigation.state === 'submitting'}>
-          {navigation.state === 'submitting' ? 'Creating account…' : 'Create account'}
-        </button>
+        <AuthSubmitButton
+          label="Create account"
+          pendingLabel="Creating account…"
+          pending={navigation.state === 'submitting'}
+          disabled={!supabase}
+        />
       </Form>
-      {!supabase && <p className="auth-config-notice" role="status">{SUPABASE_CONFIG_MESSAGE}</p>}
-      <div className="auth-switch"><span>Already have an account?</span> <Link to="/login">Sign in</Link></div>
+      {!supabase && <AuthNotice>{SUPABASE_CONFIG_MESSAGE}</AuthNotice>}
+      <AuthFooter prompt="Already have an account?" linkText="Sign in" to="/login" />
     </AuthFrame>
   )
 }
