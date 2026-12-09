@@ -18,7 +18,12 @@ import {
   InvoiceStatusTabs,
   NewInvoiceButton,
 } from "@/components/invoices/invoice-filters";
-import { useCounterpartyLabel } from "@/components/invoices/invoice-hooks";
+import {
+  invoiceFiltersActive,
+  useCounterpartyLabel,
+  useInvoiceTabCounts,
+  type InvoiceTabCounts,
+} from "@/components/invoices/invoice-hooks";
 import { OutstandingBand } from "@/components/invoices/outstanding-band";
 import { QueryErrorBoundary } from "@/components/query-error-boundary";
 import { Button } from "@/components/ui/button";
@@ -40,6 +45,10 @@ const RANGE_ORDER_MESSAGE = "'from' must be on or before 'to'";
 export default function Invoices() {
   const businessId = useParams().businessId!;
   const { filters, invalidRange } = useLoaderData<typeof invoicesLoader>();
+  // Here, not in the tabs: this component stays mounted across filter changes (the cards below
+  // remount with each boundary key), so the previous counts stay on screen while new ones load.
+  const tabCounts = useInvoiceTabCounts(businessId, filters, !invalidRange);
+  const card = { businessId, status: filters.status, tabCounts, filtered: invoiceFiltersActive(filters) };
 
   return (
     // Same frame as Transactions: no visible title (the breadcrumb names the page).
@@ -47,7 +56,7 @@ export default function Invoices() {
       <h1 className="sr-only">Invoices</h1>
       <InvoiceFilterRow businessId={businessId} filters={filters} />
       {invalidRange ? (
-        <InvoiceCard businessId={businessId} status={filters.status}>
+        <InvoiceCard {...card}>
           <p role="alert" className="px-4 py-10 text-center text-[13px] text-destructive">
             {RANGE_ORDER_MESSAGE}
           </p>
@@ -57,7 +66,7 @@ export default function Invoices() {
         <QueryErrorBoundary
           key={JSON.stringify(filters)}
           fallback={(retry) => (
-            <InvoiceCard businessId={businessId} status={filters.status}>
+            <InvoiceCard {...card}>
               <LoadError onRetry={retry} />
             </InvoiceCard>
           )}
@@ -66,12 +75,12 @@ export default function Invoices() {
           <Suspense
             key={JSON.stringify(filters)}
             fallback={
-              <InvoiceCard businessId={businessId} status={filters.status}>
+              <InvoiceCard {...card}>
                 <TableSkeleton />
               </InvoiceCard>
             }
           >
-            <InvoiceTable businessId={businessId} filters={filters} />
+            <InvoiceTable businessId={businessId} filters={filters} card={card} />
           </Suspense>
         </QueryErrorBoundary>
       )}
@@ -81,22 +90,25 @@ export default function Invoices() {
   );
 }
 
-/** Tabs with counts, the Outstanding band, then the table or its state. */
-function InvoiceCard({
-  businessId,
-  status,
-  children,
-}: {
+/** What the card needs: the current tab, the tab counts and whether a filter is on. */
+type CardProps = {
   businessId: string;
   status: InvoiceFilters["status"];
-  children: ReactNode;
-}) {
+  tabCounts: InvoiceTabCounts;
+  filtered: boolean;
+};
+
+/** Tabs with counts, the Outstanding band, then the table or its state. */
+function InvoiceCard({ businessId, status, tabCounts, filtered, children }: CardProps & { children: ReactNode }) {
+  // The Outstanding band stays whole-business: it comes from the summary, not the filtered counts.
   const { data: summary } = useQuery(reconciliationSummaryQuery(businessId));
   return (
     <section aria-label="Invoices" className="overflow-hidden rounded-lg border border-border bg-card">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-2">
-        <InvoiceStatusTabs businessId={businessId} status={status} />
-        <span className="pr-2 text-xs text-muted-foreground">Counts cover every invoice, not just this page</span>
+        <InvoiceStatusTabs status={status} tabCounts={tabCounts} />
+        <span className="pr-2 text-xs text-muted-foreground">
+          {filtered ? "Counts match your filters, not just this page" : "Counts cover every invoice, not just this page"}
+        </span>
       </div>
       {summary && <OutstandingBand amounts={summary.amounts} />}
       {children}
@@ -176,7 +188,15 @@ function TableSkeleton() {
   );
 }
 
-function InvoiceTable({ businessId, filters }: { businessId: string; filters: InvoiceFilters }) {
+function InvoiceTable({
+  businessId,
+  filters,
+  card,
+}: {
+  businessId: string;
+  filters: InvoiceFilters;
+  card: CardProps;
+}) {
   const { data, hasNextPage, fetchNextPage, isFetchingNextPage, isFetchNextPageError } = useSuspenseInfiniteQuery(
     invoicesQuery(businessId, filters),
   );
@@ -184,7 +204,7 @@ function InvoiceTable({ businessId, filters }: { businessId: string; filters: In
   const businessCurrency = useBusinessCurrency(businessId);
 
   return (
-    <InvoiceCard businessId={businessId} status={filters.status}>
+    <InvoiceCard {...card}>
       {rows.length === 0 ? (
         <NoInvoices businessId={businessId} filters={filters} />
       ) : (

@@ -254,6 +254,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/businesses/{business_id}/transactions/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Transactions
+         * @description How many live transactions the list would show under each status tab
+         *     (and `pending`) with the same filters, in one query. Takes the list's
+         *     filters except the tab, `limit` and `cursor`. `total` is every tab
+         *     together. The reconciliation summary stays whole-business.
+         */
+        get: operations["count_transactions_businesses__business_id__transactions_counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/businesses/{business_id}/forecast": {
         parameters: {
             query?: never;
@@ -320,6 +343,29 @@ export interface paths {
          *     accents, punctuation and legal forms) or created.
          */
         post: operations["create_invoice_businesses__business_id__invoices_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/invoices/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Invoices
+         * @description How many invoices the list would show under each status tab with the
+         *     same filters, in one query. Takes the list's filters except `status`,
+         *     `limit` and `cursor`. `total` is every tab together. The reconciliation
+         *     summary stays whole-business.
+         */
+        get: operations["count_invoices_businesses__business_id__invoices_counts_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1005,6 +1051,21 @@ export interface components {
             updated_at: string;
         };
         /**
+         * InvoiceTabCounts
+         * @description GET /invoices/counts: how many invoices each status tab would list
+         *     with the same filters. total is every tab together (no tab applied).
+         */
+        InvoiceTabCounts: {
+            /** Total */
+            total: number;
+            /** Unmatched */
+            unmatched: number;
+            /** Partial */
+            partial: number;
+            /** Matched */
+            matched: number;
+        };
+        /**
          * InvoiceUpdate
          * @description Only the fields sent are changed (model_fields_set). due_date and notes
          *     may be sent as null to clear them; the other fields can't be null.
@@ -1504,6 +1565,25 @@ export interface components {
          * @enum {string}
          */
         TransactionStatus: "unmatched" | "partial" | "matched" | "no_invoice_needed";
+        /**
+         * TransactionTabCounts
+         * @description GET /transactions/counts: how many rows each status tab would list
+         *     with the same filters. total is every tab together (no tab applied).
+         */
+        TransactionTabCounts: {
+            /** Total */
+            total: number;
+            /** Unmatched */
+            unmatched: number;
+            /** Partial */
+            partial: number;
+            /** Matched */
+            matched: number;
+            /** No Invoice Needed */
+            no_invoice_needed: number;
+            /** Pending */
+            pending: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -1962,6 +2042,43 @@ export interface operations {
             };
         };
     };
+    count_transactions_businesses__business_id__transactions_counts_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+                account_id?: string | null;
+                q?: string | null;
+                invoice_id?: string | null;
+            };
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionTabCounts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_forecast_businesses__business_id__forecast_get: {
         parameters: {
             query: {
@@ -2111,6 +2228,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InvoiceDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    count_invoices_businesses__business_id__invoices_counts_get: {
+        parameters: {
+            query?: {
+                direction?: components["schemas"]["InvoiceDirection"] | null;
+                counterparty_id?: string | null;
+                q?: string | null;
+                from?: string | null;
+                to?: string | null;
+                overdue?: boolean | null;
+            };
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceTabCounts"];
                 };
             };
             /** @description Validation Error */

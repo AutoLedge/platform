@@ -55,3 +55,15 @@ class TransactionPage(BaseModel):
     items: list[TransactionResponse]
     # Pass back as ?cursor= for the next page; null = last page.
     next_cursor: str | None
+
+
+class TransactionTabCounts(BaseModel):
+    """GET /transactions/counts: how many rows each status tab would list
+    with the same filters. total is every tab together (no tab applied)."""
+
+    total: int
+    unmatched: int
+    partial: int
+    matched: int
+    no_invoice_needed: int
+    pending: int

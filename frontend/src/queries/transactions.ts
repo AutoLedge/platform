@@ -1,4 +1,4 @@
-import { infiniteQueryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { apiFetch, type Schemas } from "@/lib/api";
 import { businessKeys } from "@/queries/businesses";
 
@@ -31,10 +31,44 @@ function normaliseFilters(filters: TransactionFilters): TransactionFilters {
   return result;
 }
 
+/** The filters without the status tab: what the tab counts depend on. */
+function countFilters(filters: TransactionFilters): TransactionFilters {
+  return normaliseFilters({ ...filters, reconciliation: undefined });
+}
+
+/** Under `all`, so every invalidation of transactions refreshes the tab counts too. */
 export const transactionKeys = {
   all: (businessId: string) => [...businessKeys.detail(businessId), "transactions"] as const,
   list: (businessId: string, filters: TransactionFilters) =>
     [...transactionKeys.all(businessId), normaliseFilters(filters)] as const,
+  counts: (businessId: string, filters: TransactionFilters) =>
+    [...transactionKeys.all(businessId), "counts", countFilters(filters)] as const,
+};
+
+function filtersToSearch(filters: TransactionFilters): string {
+  const params = new URLSearchParams();
+  for (const name of FILTER_NAMES) {
+    const value = filters[name];
+    if (value) params.set(name, value);
+  }
+  const search = params.toString();
+  return search ? `?${search}` : "";
+}
+
+/**
+ * How many transactions each status tab would show with these filters. The tab itself is ignored,
+ * so switching tabs reuses the same entry.
+ */
+export const transactionCountsQuery = (businessId: string, filters: TransactionFilters) => {
+  const withoutTab = countFilters(filters);
+  return queryOptions({
+    queryKey: transactionKeys.counts(businessId, withoutTab),
+    queryFn: ({ signal }) =>
+      apiFetch<Schemas["TransactionTabCounts"]>(
+        `/businesses/${encodeURIComponent(businessId)}/transactions/counts${filtersToSearch(withoutTab)}`,
+        { signal },
+      ),
+  });
 };
 
 export const transactionsQuery = (businessId: string, filters: TransactionFilters) => {
@@ -42,11 +76,7 @@ export const transactionsQuery = (businessId: string, filters: TransactionFilter
   return infiniteQueryOptions({
     queryKey: transactionKeys.list(businessId, normalised),
     queryFn: ({ signal, pageParam }) => {
-      const params = new URLSearchParams();
-      for (const name of FILTER_NAMES) {
-        const value = normalised[name];
-        if (value) params.set(name, value);
-      }
+      const params = new URLSearchParams(filtersToSearch(normalised));
       if (pageParam) params.set("cursor", pageParam);
       const search = params.toString();
       const query = search ? `?${search}` : "";

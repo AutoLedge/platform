@@ -4,8 +4,7 @@ import { isISODate } from "@/lib/date-ranges";
 import { queryClient } from "@/lib/query-client";
 import { invoiceQuery } from "@/queries/invoices";
 import { accountsQuery } from "@/queries/plaid";
-import { reconciliationSummaryQuery } from "@/queries/reconciliation";
-import { transactionsQuery, type TransactionFilters } from "@/queries/transactions";
+import { transactionCountsQuery, transactionsQuery, type TransactionFilters } from "@/queries/transactions";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RECONCILIATION_FILTERS: readonly string[] = [
@@ -49,9 +48,11 @@ export function transactionsLoader({ request, params }: LoaderFunctionArgs) {
   const invalidRange = Boolean(filters.from && filters.to && filters.from > filters.to);
 
   void queryClient.prefetchQuery(accountsQuery(businessId));
-  void queryClient.prefetchQuery(reconciliationSummaryQuery(businessId)); // the tab counts
   // The invoice chip's label (a 404 just shows "Invoice").
   if (filters.invoice_id) void queryClient.prefetchQuery(invoiceQuery(businessId, filters.invoice_id));
-  if (!invalidRange) void queryClient.prefetchInfiniteQuery(transactionsQuery(businessId, filters));
+  if (!invalidRange) {
+    void queryClient.prefetchInfiniteQuery(transactionsQuery(businessId, filters));
+    void queryClient.prefetchQuery(transactionCountsQuery(businessId, filters)); // the tab counts
+  }
   return { filters, invalidRange };
 }

@@ -4,6 +4,8 @@ POST   /businesses/{business_id}/invoices/parse   read an Invoice Template v1
                                                   workbook; saves nothing
 POST   /businesses/{business_id}/invoices         create
 GET    /businesses/{business_id}/invoices         filtered list, newest first
+GET    /businesses/{business_id}/invoices/counts  how many the list would show
+                                                  under each status tab
 GET    /businesses/{business_id}/invoices/{id}    read
 PATCH  /businesses/{business_id}/invoices/{id}    partial update
 DELETE /businesses/{business_id}/invoices/{id}    delete (and its file)
@@ -11,8 +13,10 @@ POST   /businesses/{business_id}/invoices/{id}/file   upload or replace the .xls
 GET    /businesses/{business_id}/invoices/{id}/file   a 60-second download link
 DELETE /businesses/{business_id}/invoices/{id}/file   delete the file
 
-Static paths such as /invoices/parse are registered before
-/invoices/{invoice_id}, so an id route can never shadow them.
+Static paths such as /invoices/parse and /invoices/counts are registered
+before /invoices/{invoice_id}, so an id route can never shadow them. The list
+and the counts apply their filters through apply_invoice_filters, so they
+can't disagree.
 
 amount_matched is the sum of the invoice's confirmed matches (the
 reconciliation service keeps it so), so amount_matched > 0 here means "has a
@@ -59,6 +63,7 @@ from autoledge.schemas.invoice import (
     InvoiceParseFields,
     InvoiceParseResponse,
     InvoiceResponse,
+    InvoiceTabCounts,
     InvoiceUpdate,
     ParseWarningResponse,
 )
@@ -88,6 +93,11 @@ DUPLICATE_KEY = ("business_id", "counterparty_id", "direction", "invoice_number"
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB, the invoice-files bucket's limit too
 DOWNLOAD_SECONDS = 60
+
+# Shared by the list and the counts, so their parameters can't drift.
+DateFrom = Annotated[dt.date | None, Query(alias="from")]
+DateTo = Annotated[dt.date | None, Query(alias="to")]
+SearchText = Annotated[str | None, Query(min_length=1, max_length=100)]
 
 
 def read_upload(file: UploadFile) -> bytes:
@@ -312,33 +322,25 @@ def create_invoice(
     return _detail(db, ctx.business.id, invoice.id)
 
 
-@router.get("/invoices")
-def list_invoices(
-    ctx: CurrentBusiness,
-    db: DbSession,
-    status_filter: Annotated[ReconciliationStatus | None, Query(alias="status")] = None,
+def apply_invoice_filters(
+    query: Select,
+    *,
+    status_filter: ReconciliationStatus | None = None,
     direction: InvoiceDirection | None = None,
     counterparty_id: uuid.UUID | None = None,
-    q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
-    date_from: Annotated[dt.date | None, Query(alias="from")] = None,
-    date_to: Annotated[dt.date | None, Query(alias="to")] = None,
+    q: str | None = None,
+    date_from: dt.date | None = None,
+    date_to: dt.date | None = None,
     overdue: bool | None = None,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    cursor: str | None = None,
-) -> InvoicePage:
-    """The business's invoices, newest issue date first (then id).
-
-    `q` is a case-insensitive substring of the invoice number or the
-    counterparty name; `from` / `to` are inclusive issue dates. Pass
-    `next_cursor` back as `cursor` for the next page.
-    """
+) -> Select:
+    """The list's filters on a query of Invoice joined to Counterparty: what
+    the list and the counts share. 422 when `from` is after `to`."""
     if date_from and date_to and date_from > date_to:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="'from' must be on or before 'to'",
         )
 
-    query = _invoices(ctx.business.id)
     if status_filter:
         query = query.where(Invoice.reconciliation_status == status_filter)
     if direction:
@@ -359,6 +361,39 @@ def list_invoices(
         query = query.where(Invoice.issue_date <= date_to)
     if overdue is not None:
         query = query.where(is_overdue() if overdue else not_(is_overdue()))
+    return query
+
+
+@router.get("/invoices")
+def list_invoices(
+    ctx: CurrentBusiness,
+    db: DbSession,
+    status_filter: Annotated[ReconciliationStatus | None, Query(alias="status")] = None,
+    direction: InvoiceDirection | None = None,
+    counterparty_id: uuid.UUID | None = None,
+    q: SearchText = None,
+    date_from: DateFrom = None,
+    date_to: DateTo = None,
+    overdue: bool | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: str | None = None,
+) -> InvoicePage:
+    """The business's invoices, newest issue date first (then id).
+
+    `q` is a case-insensitive substring of the invoice number or the
+    counterparty name; `from` / `to` are inclusive issue dates. Pass
+    `next_cursor` back as `cursor` for the next page.
+    """
+    query = apply_invoice_filters(
+        _invoices(ctx.business.id),
+        status_filter=status_filter,
+        direction=direction,
+        counterparty_id=counterparty_id,
+        q=q,
+        date_from=date_from,
+        date_to=date_to,
+        overdue=overdue,
+    )
     if cursor:
         cursor_date, cursor_id = decode_cursor(cursor)
         query = query.where(
@@ -374,6 +409,49 @@ def list_invoices(
     return InvoicePage(
         items=[_response(row) for row in rows],
         next_cursor=encode_cursor(last.issue_date, last.id) if last else None,
+    )
+
+
+@router.get("/invoices/counts")
+def count_invoices(
+    ctx: CurrentBusiness,
+    db: DbSession,
+    direction: InvoiceDirection | None = None,
+    counterparty_id: uuid.UUID | None = None,
+    q: SearchText = None,
+    date_from: DateFrom = None,
+    date_to: DateTo = None,
+    overdue: bool | None = None,
+) -> InvoiceTabCounts:
+    """How many invoices the list would show under each status tab with the
+    same filters, in one query. Takes the list's filters except `status`,
+    `limit` and `cursor`. `total` is every tab together. The reconciliation
+    summary stays whole-business."""
+    status_ = Invoice.reconciliation_status
+    query = (
+        select(
+            func.count(),
+            func.count().filter(status_ == ReconciliationStatus.UNMATCHED),
+            func.count().filter(status_ == ReconciliationStatus.PARTIAL),
+            func.count().filter(status_ == ReconciliationStatus.MATCHED),
+        )
+        .select_from(Invoice)
+        .join(Counterparty, Counterparty.id == Invoice.counterparty_id)
+        .where(Invoice.business_id == ctx.business.id)
+    )
+    total, unmatched, partial, matched = db.execute(
+        apply_invoice_filters(
+            query,
+            direction=direction,
+            counterparty_id=counterparty_id,
+            q=q,
+            date_from=date_from,
+            date_to=date_to,
+            overdue=overdue,
+        )
+    ).one()
+    return InvoiceTabCounts(
+        total=total, unmatched=unmatched, partial=partial, matched=matched
     )
 
 

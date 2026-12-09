@@ -6,7 +6,7 @@ import uuid
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from autoledge.api.routes import invoices as invoice_routes
 from autoledge.models import (
@@ -91,6 +91,7 @@ def count(db_session, model) -> int:
 ENDPOINTS = [
     ("post", "", body()),
     ("get", "", None),
+    ("get", "/counts", None),
     ("get", "/{id}", None),
     ("patch", "/{id}", {"notes": "x"}),
     ("delete", "/{id}", None),
@@ -320,6 +321,96 @@ def test_list_fields(client, url, auth, seeded):
     # Detail only: never in the list.
     for name in ("file", "created_by_name", "matched_transaction_count"):
         assert name not in item
+
+
+# --- counts per status tab ----------------------------------------------------
+
+STATUSES = ["unmatched", "partial", "matched"]
+
+
+def tab_counts(client, url, auth, **params) -> dict:
+    response = client.get(f"{url}/counts", params=params, headers=auth)
+    assert response.status_code == 200, response.json()
+    return response.json()
+
+
+def test_counts_without_filters_match_the_summary(
+    client, db_session, business, url, auth, seeded
+):
+    theirs = make_business(db_session, make_user(db_session))
+    make_invoice(db_session, theirs, make_counterparty(db_session, theirs))
+    counts = tab_counts(client, url, auth)
+    assert counts == {"total": 4, "unmatched": 2, "partial": 1, "matched": 1}
+    summary = client.get(
+        f"/businesses/{business.id}/reconciliation/summary", headers=auth
+    ).json()["invoices"]
+    assert {name: summary[name] for name in counts} == counts
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"direction": "receivable"},
+        {"counterparty": "bakery"},
+        {"q": "inv"},
+        {"from": "2026-01-01", "to": "2026-02-01"},
+        {"overdue": "true"},
+        {"overdue": "false"},
+        {"q": "b", "from": "2026-01-01"},
+        {"direction": "payable", "counterparty": "acme"},
+    ],
+)
+def test_each_tab_count_is_its_list_length(client, url, auth, seeded, params):
+    params = dict(params)
+    if "counterparty" in params:
+        params["counterparty_id"] = str(seeded[params.pop("counterparty")].id)
+    counts = tab_counts(client, url, auth, **params)
+    for name in STATUSES:
+        assert counts[name] == len(numbers(client, url, auth, status=name, **params))
+    assert counts["total"] == len(numbers(client, url, auth, **params))
+    assert counts["total"] == sum(counts[name] for name in STATUSES)
+
+
+def test_counts_invalid_parameters(client, url, auth):
+    response = client.get(
+        f"{url}/counts", params={"from": "2026-02-02", "to": "2026-02-01"}, headers=auth
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "'from' must be on or before 'to'"
+    for params in ({"direction": "sideways"}, {"counterparty_id": "x"}):
+        assert (
+            client.get(f"{url}/counts", params=params, headers=auth).status_code == 422
+        )
+
+
+def test_counts_run_one_query(client, db_session, url, auth, seeded):
+    def statements(target, params):
+        seen = []
+
+        def record(*args):
+            seen.append(args)
+
+        connection = db_session.connection()
+        event.listen(connection, "before_cursor_execute", record)
+        try:
+            assert client.get(target, params=params, headers=auth).status_code == 200
+        finally:
+            event.remove(connection, "before_cursor_execute", record)
+        return len(seen)
+
+    every_filter = {
+        "direction": "payable",
+        "counterparty_id": str(seeded["acme"].id),
+        "q": "inv",
+        "from": "2026-01-01",
+        "to": "2026-12-31",
+        "overdue": "false",
+    }
+    # A list page is auth plus one query.
+    one_query = statements(url, {})
+    for params in ({}, every_filter):
+        assert statements(f"{url}/counts", params) == one_query
 
 
 def test_list_shows_has_file(client, db_session, url, auth, invoice):

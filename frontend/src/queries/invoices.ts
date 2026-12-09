@@ -60,11 +60,19 @@ export function invoiceFiltersToSearch(filters: InvoiceFilters): string {
   return search ? `?${search}` : "";
 }
 
+/** The filters without the status tab: what the tab counts depend on. */
+function countFilters(filters: InvoiceFilters): InvoiceFilters {
+  return normaliseFilters({ ...filters, status: undefined });
+}
+
+/** Counts live under `all`, so invalidateInvoiceData refreshes the tab counts too. */
 export const invoiceKeys = {
   all: (businessId: string) => [...businessKeys.detail(businessId), "invoices"] as const,
   lists: (businessId: string) => [...invoiceKeys.all(businessId), "list"] as const,
   list: (businessId: string, filters: InvoiceFilters) =>
     [...invoiceKeys.lists(businessId), normaliseFilters(filters)] as const,
+  counts: (businessId: string, filters: InvoiceFilters) =>
+    [...invoiceKeys.all(businessId), "counts", countFilters(filters)] as const,
   detail: (businessId: string, invoiceId: string) => [...invoiceKeys.all(businessId), "detail", invoiceId] as const,
 };
 
@@ -97,6 +105,21 @@ export const invoicesQuery = (businessId: string, filters: InvoiceFilters) => {
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+  });
+};
+
+/**
+ * How many invoices each status tab would show with these filters. The tab itself is ignored, so
+ * switching tabs reuses the same entry.
+ */
+export const invoiceCountsQuery = (businessId: string, filters: InvoiceFilters) => {
+  const withoutTab = countFilters(filters);
+  return queryOptions({
+    queryKey: invoiceKeys.counts(businessId, withoutTab),
+    queryFn: ({ signal }) =>
+      apiFetch<Schemas["InvoiceTabCounts"]>(`${invoicesPath(businessId)}/counts${invoiceFiltersToSearch(withoutTab)}`, {
+        signal,
+      }),
   });
 };
 
