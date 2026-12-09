@@ -440,3 +440,127 @@ def test_invoice_filter_of_another_business_or_unknown_invoice_is_empty(
 def test_invoice_filter_bad_id_is_422(client, url, auth):
     response = client.get(url, headers=auth, params={"invoice_id": "not-a-uuid"})
     assert response.status_code == 422
+
+
+# --- counts per status tab ----------------------------------------------------
+
+TABS = ["unmatched", "partial", "matched", "no_invoice_needed", "pending"]
+
+
+def tab_counts(client, url, auth, **params):
+    response = client.get(f"{url}/counts", headers=auth, params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def statements(client, db_session, target, auth, params) -> int:
+    """SQL statements one request runs, auth included."""
+    seen = []
+
+    def record(*args):
+        seen.append(args)
+
+    connection = db_session.connection()
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        assert client.get(target, headers=auth, params=params).status_code == 200
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+    return len(seen)
+
+
+def test_counts_without_filters_match_the_summary(client, url, auth, business, dataset):
+    # One live row per tab; the removed one and the other business's aren't counted.
+    counts = tab_counts(client, url, auth)
+    assert counts == {"total": 5} | dict.fromkeys(TABS, 1)
+    summary = client.get(
+        f"/businesses/{business.id}/reconciliation/summary", headers=auth
+    ).json()["transactions"]
+    assert summary == {tab: counts[tab] for tab in TABS}
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        "none",
+        "dates",
+        "search",
+        "account",
+        "search and dates",
+        "invoice",
+        "account and invoice",
+    ],
+)
+def test_each_tab_count_is_its_list_length(client, url, auth, accounts, split, filters):
+    chequing, visa = (str(a.id) for a in accounts)
+    params = {
+        "none": {},
+        "dates": {"from": "2026-11-02", "to": "2026-11-09"},
+        "search": {"q": "split"},
+        "account": {"account_id": visa},
+        "search and dates": {"q": "s", "from": "2026-11-03", "to": "2026-11-10"},
+        "invoice": {"invoice_id": str(split.id)},
+        "account and invoice": {"account_id": chequing, "invoice_id": str(split.id)},
+    }[filters]
+    counts = tab_counts(client, url, auth, **params)
+
+    def listed(**extra):
+        response = client.get(url, headers=auth, params=params | {"limit": 200} | extra)
+        return len(descriptions(response))
+
+    for tab in TABS:
+        assert counts[tab] == listed(reconciliation=tab), tab
+    assert counts["total"] == listed() == sum(counts[tab] for tab in TABS)
+
+
+def test_counts_for_another_business_or_unknown_invoice_are_zeros(
+    client, db_session, url, auth, dataset
+):
+    other = make_business(db_session, make_user(db_session))
+    theirs = invoice(db_session, other, "THEIRS")
+    make_match(
+        db_session,
+        theirs,
+        make_transaction(db_session, make_financial_account(db_session, other)),
+    )
+    for invoice_id in (theirs.id, uuid.uuid4()):
+        counts = tab_counts(client, url, auth, invoice_id=str(invoice_id))
+        assert counts == {"total": 0} | dict.fromkeys(TABS, 0)
+
+
+def test_counts_invalid_parameters(client, url, auth):
+    response = client.get(
+        f"{url}/counts", headers=auth, params={"from": "2026-11-02", "to": "2026-11-01"}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "'from' must be on or before 'to'"
+    for params in ({"account_id": "x"}, {"invoice_id": "x"}, {"q": ""}):
+        assert (
+            client.get(f"{url}/counts", headers=auth, params=params).status_code == 422
+        )
+
+
+def test_counts_run_one_query(client, db_session, url, auth, accounts, split):
+    every_filter = {
+        "from": "2026-11-01",
+        "to": "2026-11-30",
+        "account_id": str(accounts[0].id),
+        "q": "split",
+        "invoice_id": str(split.id),
+    }
+    # A list page with no rows runs auth plus one query.
+    one_query = statements(client, db_session, url, auth, {"q": "nothing like it"})
+    for params in ({}, every_filter):
+        assert (
+            statements(client, db_session, f"{url}/counts", auth, params) == one_query
+        )
+
+
+def test_counts_access(client, db_session, url, headers_for, business):
+    assert client.get(f"{url}/counts").status_code == 401
+    stranger = make_user(db_session)
+    make_business(db_session, stranger)
+    assert client.get(f"{url}/counts", headers=headers_for(stranger)).status_code == 404
+    member = make_user(db_session)
+    add_member(db_session, business, member)
+    assert client.get(f"{url}/counts", headers=headers_for(member)).status_code == 200

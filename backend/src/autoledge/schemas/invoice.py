@@ -180,6 +180,16 @@ class InvoicePage(BaseModel):
     next_cursor: str | None
 
 
+class InvoiceTabCounts(BaseModel):
+    """GET /invoices/counts: how many invoices each status tab would list
+    with the same filters. total is every tab together (no tab applied)."""
+
+    total: int
+    unmatched: int
+    partial: int
+    matched: int
+
+
 # --- counterparties ----------------------------------------------------------
 
 
