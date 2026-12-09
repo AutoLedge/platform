@@ -4,6 +4,11 @@ import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import { LinkIcon, SearchXIcon, ArrowLeftRightIcon } from "lucide-react";
 import { MatchStatus } from "@/components/reconciliation/match-status";
 import { FilterRow, TransactionStatusTabs } from "@/components/transactions/transaction-filters";
+import {
+  transactionFiltersActive,
+  useTransactionTabCounts,
+  type TransactionTabCounts,
+} from "@/components/transactions/transaction-hooks";
 import { TransactionRowMenu } from "@/components/transactions/transaction-row-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -46,6 +51,14 @@ function formatCategory(category: string | null) {
 export default function Transactions() {
   const businessId = useParams().businessId!;
   const { filters, invalidRange } = useLoaderData<typeof transactionsLoader>();
+  // Here, not in the tabs: this component stays mounted across filter changes (the cards below
+  // remount with each Suspense key), so the previous counts stay on screen while new ones load.
+  const tabCounts = useTransactionTabCounts(businessId, filters, !invalidRange);
+  const card = {
+    reconciliation: filters.reconciliation,
+    tabCounts,
+    filtered: transactionFiltersActive(filters),
+  };
 
   return (
     // SPEC.md → Transactions page: no visible title (the breadcrumb names the page).
@@ -54,7 +67,7 @@ export default function Transactions() {
       <h1 className="sr-only">Transactions</h1>
       <FilterRow filters={filters} businessId={businessId} />
       {invalidRange ? (
-        <TableCard businessId={businessId} reconciliation={filters.reconciliation}>
+        <TableCard {...card}>
           <p role="alert" className="px-4 py-10 text-center text-[13px] text-destructive">
             'From' must be on or before 'To'.
           </p>
@@ -66,12 +79,12 @@ export default function Transactions() {
         <Suspense
           key={JSON.stringify(filters)}
           fallback={
-            <TableCard businessId={businessId} reconciliation={filters.reconciliation}>
+            <TableCard {...card}>
               <TableSkeleton />
             </TableCard>
           }
         >
-          <TransactionTable businessId={businessId} filters={filters} />
+          <TransactionTable businessId={businessId} filters={filters} card={card} />
         </Suspense>
       )}
     </main>
@@ -152,24 +165,30 @@ function TableSkeleton() {
   );
 }
 
+/** What the card's header needs: the current tab, the tab counts and whether a filter is on. */
+type CardProps = {
+  reconciliation: TransactionFilters["reconciliation"];
+  tabCounts: TransactionTabCounts;
+  filtered: boolean;
+};
+
 function TableCard({
-  businessId,
   reconciliation,
+  tabCounts,
+  filtered,
   aside,
   children,
-}: {
-  businessId: string;
-  reconciliation: TransactionFilters["reconciliation"];
+}: CardProps & {
   aside?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section aria-label="Bank transactions" className="overflow-hidden rounded-lg border border-border bg-card">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border p-2">
-        <TransactionStatusTabs businessId={businessId} reconciliation={reconciliation} />
+        <TransactionStatusTabs reconciliation={reconciliation} tabCounts={tabCounts} />
         <span className="flex-1" />
         <span className="pr-2 text-xs text-muted-foreground">
-          Counts cover every transaction, not just this page
+          {filtered ? "Counts match your filters, not just this page" : "Counts cover every transaction, not just this page"}
           {aside}
         </span>
       </div>
@@ -180,7 +199,15 @@ function TableCard({
 
 // ── Results ──
 
-function TransactionTable({ businessId, filters }: { businessId: string; filters: TransactionFilters }) {
+function TransactionTable({
+  businessId,
+  filters,
+  card,
+}: {
+  businessId: string;
+  filters: TransactionFilters;
+  card: CardProps;
+}) {
   const { data, hasNextPage, fetchNextPage, isFetchingNextPage, isFetchNextPageError } = useSuspenseInfiniteQuery(
     transactionsQuery(businessId, filters),
   );
@@ -197,11 +224,7 @@ function TransactionTable({ businessId, filters }: { businessId: string; filters
   const pagePath = `/b/${businessId}/transactions`;
 
   return (
-    <TableCard
-      businessId={businessId}
-      reconciliation={filters.reconciliation}
-      aside={allInBusinessCurrency && ` · All amounts in ${businessCurrency}`}
-    >
+    <TableCard {...card} aside={allInBusinessCurrency && ` · All amounts in ${businessCurrency}`}>
       {rows.length === 0 ? (
         filtered ? (
           <Empty className="py-12">

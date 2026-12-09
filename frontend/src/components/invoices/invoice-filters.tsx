@@ -20,8 +20,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { INVOICE_DATE_PRESETS } from "@/lib/date-ranges";
 import { cn } from "@/lib/utils";
 import { counterpartiesQuery, type InvoiceFilters } from "@/queries/invoices";
-import { reconciliationSummaryQuery } from "@/queries/reconciliation";
-import { useCounterpartyLabel, useDebouncedValue } from "./invoice-hooks";
+import {
+  invoiceFiltersActive,
+  useCounterpartyLabel,
+  useDebouncedValue,
+  type InvoiceTabCounts,
+} from "./invoice-hooks";
 
 const PAGE = "invoices";
 
@@ -162,7 +166,7 @@ export function NewInvoiceButton() {
 /** Search, Issued, Counterparty, Direction, Reset; then Import and New invoice on the right. */
 export function InvoiceFilterRow({ businessId, filters }: { businessId: string; filters: InvoiceFilters }) {
   const { href } = useFilterUrl(PAGE);
-  const filtered = Boolean(filters.q || filters.from || filters.to || filters.direction || filters.counterparty_id);
+  const filtered = invoiceFiltersActive(filters);
   return (
     <div className="flex flex-wrap items-center gap-2 md:max-lg:-mx-1 md:max-lg:flex-nowrap md:max-lg:overflow-x-auto md:max-lg:px-1 md:max-lg:py-1">
       <TableSearch
@@ -201,10 +205,16 @@ export function InvoiceFilterRow({ businessId, filters }: { businessId: string; 
 
 // ── Status tabs → status ──
 
-export function InvoiceStatusTabs({ businessId, status }: { businessId: string; status: InvoiceFilters["status"] }) {
-  // Counts cover the whole business, so they come from the summary, not from the loaded rows.
-  const { data, isPending } = useQuery(reconciliationSummaryQuery(businessId));
-  const count = (n: number | undefined) => (isPending ? ("loading" as const) : n);
+export function InvoiceStatusTabs({
+  status,
+  tabCounts,
+}: {
+  status: InvoiceFilters["status"];
+  /** From useInvoiceTabCounts: each tab's number with the other filters applied. */
+  tabCounts: InvoiceTabCounts;
+}) {
+  const { counts, loading } = tabCounts;
+  const count = (n: number | undefined) => (loading ? ("loading" as const) : n);
   return (
     <StatusTabLinks
       page={PAGE}
@@ -212,10 +222,10 @@ export function InvoiceStatusTabs({ businessId, status }: { businessId: string; 
       current={status}
       label="Payment status"
       tabs={[
-        { label: "All", value: undefined, count: count(data?.invoices.total) },
-        { label: "Unmatched", value: "unmatched", count: count(data?.invoices.unmatched) },
-        { label: "Partial", value: "partial", count: count(data?.invoices.partial) },
-        { label: "Matched", value: "matched", count: count(data?.invoices.matched) },
+        { label: "All", value: undefined, count: count(counts?.total) },
+        { label: "Unmatched", value: "unmatched", count: count(counts?.unmatched) },
+        { label: "Partial", value: "partial", count: count(counts?.partial) },
+        { label: "Matched", value: "matched", count: count(counts?.matched) },
       ]}
     />
   );

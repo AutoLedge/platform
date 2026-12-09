@@ -20,8 +20,8 @@ import { formatAccount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { invoiceQuery } from "@/queries/invoices";
 import { accountsQuery } from "@/queries/plaid";
-import { reconciliationSummaryQuery } from "@/queries/reconciliation";
 import type { TransactionFilters } from "@/queries/transactions";
+import { transactionFiltersActive, type TransactionTabCounts } from "./transaction-hooks";
 
 const PAGE = "transactions";
 
@@ -62,18 +62,15 @@ export function AccountsFilter({ businessId, accountId }: { businessId: string; 
 // ── Status tabs → reconciliation ──
 
 export function TransactionStatusTabs({
-  businessId,
   reconciliation,
+  tabCounts,
 }: {
-  businessId: string;
   reconciliation: TransactionFilters["reconciliation"];
+  /** From useTransactionTabCounts: each tab's number with the other filters applied. */
+  tabCounts: TransactionTabCounts;
 }) {
-  // Counts cover the whole business, so they come from the summary, not from the loaded rows.
-  const { data, isPending } = useQuery(reconciliationSummaryQuery(businessId));
-  const counts = data?.transactions;
-  const count = (n: number | undefined) => (isPending ? ("loading" as const) : n);
-  // Integer counts, not money: adding them here is fine.
-  const all = counts && counts.unmatched + counts.partial + counts.matched + counts.no_invoice_needed + counts.pending;
+  const { counts, loading } = tabCounts;
+  const count = (n: number | undefined) => (loading ? ("loading" as const) : n);
   return (
     <StatusTabLinks
       page={PAGE}
@@ -81,7 +78,7 @@ export function TransactionStatusTabs({
       current={reconciliation}
       label="Match status"
       tabs={[
-        { label: "All", value: undefined, count: count(all) },
+        { label: "All", value: undefined, count: count(counts?.total) },
         { label: "Unmatched", value: "unmatched", count: count(counts?.unmatched) },
         { label: "Partial", value: "partial", count: count(counts?.partial) },
         { label: "Matched", value: "matched", count: count(counts?.matched) },
@@ -120,7 +117,7 @@ function InvoiceChip({ businessId, invoiceId }: { businessId: string; invoiceId:
  */
 export function FilterRow({ filters, businessId }: { filters: TransactionFilters; businessId: string }) {
   const { href } = useFilterUrl(PAGE);
-  const filtered = Boolean(filters.q || filters.from || filters.to || filters.account_id || filters.invoice_id);
+  const filtered = transactionFiltersActive(filters);
   return (
     <div className="flex flex-wrap items-center gap-2 md:max-lg:-mx-1 md:max-lg:flex-nowrap md:max-lg:overflow-x-auto md:max-lg:px-1 md:max-lg:py-1">
       <TableSearch page={PAGE} q={filters.q} placeholder="Search transactions" label="Search transactions" />
