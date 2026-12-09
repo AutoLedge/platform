@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { cn } from "@/lib/utils";
 import { useFetcher } from "react-router";
 import { usePlaidLink, type PlaidLinkOnExit, type PlaidLinkOnSuccess } from "react-plaid-link";
 import type { PlaidActionResult, PlaidIntent } from "@/routes/connections/plaid-actions";
@@ -10,6 +11,10 @@ type PlaidLinkButtonProps = {
   actionPath: string;
   label?: string;
   className?: string;
+  /** Shown before the label (decorative). */
+  icon?: ReactNode;
+  /** Lays out the button and its error, e.g. `items-end` in a toolbar. */
+  wrapperClassName?: string;
 };
 
 const LINK_FAILED = "Couldn't connect to the bank. Try again.";
@@ -23,6 +28,8 @@ export default function PlaidLinkButton({
   actionPath,
   label = "Connect a bank",
   className,
+  icon,
+  wrapperClassName,
 }: PlaidLinkButtonProps) {
   // Unkeyed on purpose: its data (and any link token) is dropped when the button unmounts.
   const fetcher = useFetcher<PlaidActionResult>();
@@ -73,12 +80,13 @@ export default function PlaidLinkButton({
   const error = busy ? null : (linkError ?? actionError);
 
   return (
-    <div className="plaid-link">
+    <div className={cn("plaid-link flex flex-col gap-1.5", wrapperClassName)}>
       <button type="button" className={className} onClick={handleClick} disabled={busy}>
+        {icon}
         {buttonLabel}
       </button>
       {error && (
-        <p className="plaid-link-error" role="alert">
+        <p className="plaid-link-error text-[13px] font-medium text-destructive" role="alert">
           {error}
         </p>
       )}
