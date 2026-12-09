@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
+import LogoMark from '@/components/LogoMark'
 
 type AuthFrameProps = {
   children: ReactNode
@@ -11,7 +12,7 @@ export default function AuthFrame({ children, variant = 'login' }: AuthFrameProp
     <main className="auth-shell">
       <header className="auth-topbar">
         <Link className="auth-brand" to="/login" aria-label="AutoLedge sign in">
-          <span className="brand-mark" aria-hidden="true" />
+          <LogoMark className="size-[25px]" />
           <span>AutoLedge</span>
         </Link>
       </header>

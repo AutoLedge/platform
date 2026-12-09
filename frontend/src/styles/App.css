@@ -1,4 +1,3 @@
-.brand-mark { width: 23px; height: 23px; flex: 0 0 23px; border-radius: 50%; background: radial-gradient(circle at 30% 28%, #54d277, #30a94e 53%, #218444); box-shadow: inset -3px -3px 6px #17683e55; }
 .business-picker { max-width: 520px; margin: 28px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .business-picker-item { display: flex; align-items: center; gap: 14px; color: #121a22; font-size: 16px; font-weight: 600; text-decoration: none; }
 .business-picker-item:hover, .business-picker-item:focus-visible { border-color: #8db6e0; }
@@ -36,7 +35,6 @@
 .auth-shell { min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; padding: 24px 40px 20px; color: #182332; background: #f2f5fc; }
 .auth-topbar { width: min(100%, 1500px); margin: 0 auto; }
 .auth-brand { min-height: 40px; display: inline-flex; align-items: center; gap: 10px; color: #102235; font-size: 23px; font-weight: 700; letter-spacing: -.55px; }
-.auth-brand .brand-mark { width: 25px; height: 25px; flex-basis: 25px; }
 .auth-main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 18px 0 26px; }
 .auth-card { width: min(100%, 500px); padding: 35px 36px 27px; background: #fff; border: 1px solid #e7ebf1; border-radius: 14px; box-shadow: 0 8px 28px #1b2c4008; }
 .auth-card.signup-card { width: min(100%, 540px); padding-top: 30px; padding-bottom: 22px; }

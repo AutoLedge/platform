@@ -1,15 +1,16 @@
 import { cn } from "@/lib/utils";
+import logoMark from "@/assets/brand/logo-mark.svg";
+import logoMarkDark from "@/assets/brand/logo-mark-dark.svg";
 
 /**
- * Placeholder AutoLedge mark (design/artboards/desktop-light.html) until the final logo is chosen.
- * Swap the SVG here; everything else uses this component.
+ * The AutoLedge mark (AL · Pointed tile): the light tile normally, the dark tile under `.dark`.
+ * Decorative: every caller sits inside a link that already carries an aria-label.
  */
 export default function LogoMark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 18 18" aria-hidden="true" className={cn("size-[18px] shrink-0", className)}>
-      <rect width="18" height="18" rx="4" className="fill-primary" />
-      <rect x="4" y="5" width="10" height="2" rx="1" className="fill-primary-foreground" />
-      <rect x="4" y="11" width="6" height="2" rx="1" className="fill-primary-foreground" />
-    </svg>
+    <span className={cn("inline-flex size-[18px] shrink-0", className)}>
+      <img src={logoMark} alt="" className="size-full dark:hidden" />
+      <img src={logoMarkDark} alt="" className="hidden size-full dark:block" />
+    </span>
   );
 }
