@@ -44,7 +44,8 @@ export const invoiceCandidatesQuery = (businessId: string, invoiceId: string) =>
   queryOptions({
     queryKey: reconciliationKeys.candidates(businessId, "invoice", invoiceId),
     queryFn: ({ signal }) =>
-      apiFetch<Schemas["InvoiceCandidateList"]>(
+      // The invoice's candidates are transactions (TransactionCandidate items), and vice versa.
+      apiFetch<Schemas["TransactionCandidateList"]>(
         `${businessPath(businessId)}/invoices/${encodeURIComponent(invoiceId)}/candidates`,
         { signal },
       ),
@@ -55,7 +56,7 @@ export const transactionCandidatesQuery = (businessId: string, transactionId: st
   queryOptions({
     queryKey: reconciliationKeys.candidates(businessId, "transaction", transactionId),
     queryFn: ({ signal }) =>
-      apiFetch<Schemas["TransactionCandidateList"]>(
+      apiFetch<Schemas["InvoiceCandidateList"]>(
         `${businessPath(businessId)}/transactions/${encodeURIComponent(transactionId)}/candidates`,
         { signal },
       ),

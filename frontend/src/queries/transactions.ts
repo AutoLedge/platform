@@ -7,13 +7,14 @@ export type TransactionFilters = {
   from?: string; // YYYY-MM-DD
   to?: string; // YYYY-MM-DD
   account_id?: string;
-  pending?: "true" | "false";
+  /** The status tab (omitted = All). */
+  reconciliation?: Schemas["ReconciliationFilter"];
   q?: string;
   /** Only the transactions confirmed as paying this invoice. */
   invoice_id?: string;
 };
 
-const FILTER_NAMES = ["from", "to", "account_id", "pending", "q", "invoice_id"] as const;
+const FILTER_NAMES = ["from", "to", "account_id", "reconciliation", "q", "invoice_id"] as const;
 
 /** The Transactions page filtered to one invoice's confirmed payments ("View in Transactions"). */
 export function invoiceTransactionsPath(businessId: string, invoiceId: string) {

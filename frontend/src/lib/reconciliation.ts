@@ -20,6 +20,19 @@ export function needsAttentionCountText(count: number): string {
   return count === 1 ? "1 match needs attention" : `${count} matches need attention`;
 }
 
+/** True for "0", "0.0000", "-0.00": a decimal string with no non-zero digit (no float parsing). */
+export function isZeroAmount(value: string): boolean {
+  return /^[-+]?0*(\.0*)?$/.test(value.trim());
+}
+
+/** "1650.0000" → "1650.00", "12.3450" → "12.345", "-5" → "5": for pre-filling an amount field. */
+export function trimAmount(value: string): string {
+  const unsigned = value.trim().replace(/^[-+]/, "");
+  const [whole, fraction = ""] = unsigned.split(".");
+  const kept = fraction.replace(/0+$/, "").padEnd(2, "0");
+  return `${whole || "0"}.${kept}`;
+}
+
 /** The Reconciliation page's sections, on the `view` URL parameter. The first is the default. */
 export const RECONCILIATION_VIEWS = ["suggestions", "attention"] as const;
 export type ReconciliationView = (typeof RECONCILIATION_VIEWS)[number];

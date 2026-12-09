@@ -1,8 +1,11 @@
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { Link, useLoaderData, useParams } from "react-router";
 import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
-import { ClockIcon, LinkIcon, SearchXIcon, ArrowLeftRightIcon } from "lucide-react";
-import { FilterRow, StatusTabs } from "@/components/transactions/transaction-filters";
+import { LinkIcon, SearchXIcon, ArrowLeftRightIcon } from "lucide-react";
+import { MatchStatus } from "@/components/reconciliation/match-status";
+import { FilterRow, TransactionStatusTabs } from "@/components/transactions/transaction-filters";
+import { TransactionRowMenu } from "@/components/transactions/transaction-row-menu";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -51,7 +54,7 @@ export default function Transactions() {
       <h1 className="sr-only">Transactions</h1>
       <FilterRow filters={filters} businessId={businessId} />
       {invalidRange ? (
-        <TableCard pending={filters.pending}>
+        <TableCard businessId={businessId} reconciliation={filters.reconciliation}>
           <p role="alert" className="px-4 py-10 text-center text-[13px] text-destructive">
             'From' must be on or before 'To'.
           </p>
@@ -63,7 +66,7 @@ export default function Transactions() {
         <Suspense
           key={JSON.stringify(filters)}
           fallback={
-            <TableCard pending={filters.pending}>
+            <TableCard businessId={businessId} reconciliation={filters.reconciliation}>
               <TableSkeleton />
             </TableCard>
           }
@@ -75,22 +78,40 @@ export default function Transactions() {
   );
 }
 
+const COLUMN_COUNT = 8;
+
+/**
+ * Date · Vendor · Account · Category · Status · Invoices · Amount · Actions. Tablet (rail) hides
+ * Account and Category and narrows the rest, so Vendor keeps room. Below 768 the card scrolls.
+ */
+function TransactionTableFrame({ children }: { children: ReactNode }) {
+  return (
+    <Table className="min-w-[960px] table-fixed md:min-w-0">
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead className="w-[112px] md:max-lg:w-[96px]">Date</TableHead>
+          <TableHead>Vendor</TableHead>
+          <TableHead className="w-[170px] md:max-lg:hidden">Account</TableHead>
+          <TableHead className="w-[180px] md:max-lg:hidden">Category</TableHead>
+          <TableHead className="w-[160px] md:max-lg:w-[140px]">Status</TableHead>
+          <TableHead className="w-[150px] md:max-lg:w-[120px]">Invoices</TableHead>
+          <TableHead className="w-[130px] text-right md:max-lg:w-[120px]">Amount</TableHead>
+          <TableHead className="w-[48px]">
+            <span className="sr-only">Actions</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>{children}</TableBody>
+    </Table>
+  );
+}
+
 /** Same columns and row height as the table, so nothing jumps when the rows arrive. */
 function TableSkeleton() {
   const widths = ["w-3/4", "w-1/2", "w-2/3", "w-3/5", "w-4/5", "w-1/2", "w-2/3", "w-3/4"];
   return (
     <div aria-busy="true" aria-label="Loading transactions">
-      <Table className="min-w-[760px] table-fixed md:min-w-0">
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead className="w-[132px]">Date</TableHead>
-            <TableHead>Vendor</TableHead>
-            <TableHead className="w-[200px] md:max-lg:hidden">Account</TableHead>
-            <TableHead className="w-[220px] md:max-lg:hidden">Category</TableHead>
-            <TableHead className="w-[140px] text-right">Amount</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
+      <TransactionTableFrame>
           {widths.map((width, i) => (
             <TableRow key={i} className="hover:bg-transparent">
               <TableCell>
@@ -112,12 +133,18 @@ function TableSkeleton() {
                 <Skeleton className="h-3.5 w-32" />
               </TableCell>
               <TableCell>
+                <Skeleton className="h-3.5 w-20" />
+              </TableCell>
+              <TableCell>
+                <Skeleton className="h-3.5 w-16" />
+              </TableCell>
+              <TableCell>
                 <Skeleton className="ml-auto h-3.5 w-16" />
               </TableCell>
+              <TableCell />
             </TableRow>
           ))}
-        </TableBody>
-      </Table>
+      </TransactionTableFrame>
       <div className="flex min-h-[53px] items-center border-t border-border px-4">
         <Skeleton className="h-3.5 w-40" />
       </div>
@@ -126,20 +153,25 @@ function TableSkeleton() {
 }
 
 function TableCard({
-  pending,
+  businessId,
+  reconciliation,
   aside,
   children,
 }: {
-  pending: TransactionFilters["pending"];
-  aside?: React.ReactNode;
-  children: React.ReactNode;
+  businessId: string;
+  reconciliation: TransactionFilters["reconciliation"];
+  aside?: ReactNode;
+  children: ReactNode;
 }) {
   return (
     <section aria-label="Bank transactions" className="overflow-hidden rounded-lg border border-border bg-card">
-      <div className="flex items-center gap-3 border-b border-border p-2">
-        <StatusTabs pending={pending} />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border p-2">
+        <TransactionStatusTabs businessId={businessId} reconciliation={reconciliation} />
         <span className="flex-1" />
-        {aside}
+        <span className="pr-2 text-xs text-muted-foreground">
+          Counts cover every transaction, not just this page
+          {aside}
+        </span>
       </div>
       {children}
     </section>
@@ -158,7 +190,7 @@ function TransactionTable({ businessId, filters }: { businessId: string; filters
   const allInBusinessCurrency = rows.length > 0 && rows.every((row) => row.currency === businessCurrency);
 
   // "All" tab: loaded pending rows first under PENDING, the rest under CLEARED (SPEC → Pending).
-  const pendingRows = filters.pending === undefined ? rows.filter((row) => row.pending) : [];
+  const pendingRows = filters.reconciliation === undefined ? rows.filter((row) => row.pending) : [];
   const grouped = pendingRows.length > 0;
   const clearedRows = grouped ? rows.filter((row) => !row.pending) : rows;
 
@@ -166,12 +198,9 @@ function TransactionTable({ businessId, filters }: { businessId: string; filters
 
   return (
     <TableCard
-      pending={filters.pending}
-      aside={
-        allInBusinessCurrency && (
-          <span className="pr-2 text-xs text-muted-foreground">All amounts in {businessCurrency}</span>
-        )
-      }
+      businessId={businessId}
+      reconciliation={filters.reconciliation}
+      aside={allInBusinessCurrency && ` · All amounts in ${businessCurrency}`}
     >
       {rows.length === 0 ? (
         filtered ? (
@@ -207,27 +236,26 @@ function TransactionTable({ businessId, filters }: { businessId: string; filters
           </Empty>
         )
       ) : (
-        <Table className="min-w-[760px] table-fixed md:min-w-0">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="w-[132px]">Date</TableHead>
-              <TableHead>Vendor</TableHead>
-              <TableHead className="w-[200px] md:max-lg:hidden">Account</TableHead>
-              <TableHead className="w-[220px] md:max-lg:hidden">Category</TableHead>
-              <TableHead className="w-[140px] text-right">Amount</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {grouped && <GroupHeader>{`Pending · ${pendingRows.length}`}</GroupHeader>}
-            {pendingRows.map((transaction) => (
-              <TransactionRow key={transaction.id} transaction={transaction} businessCurrency={businessCurrency} />
-            ))}
-            {grouped && clearedRows.length > 0 && <GroupHeader>Cleared</GroupHeader>}
-            {clearedRows.map((transaction) => (
-              <TransactionRow key={transaction.id} transaction={transaction} businessCurrency={businessCurrency} />
-            ))}
-          </TableBody>
-        </Table>
+        <TransactionTableFrame>
+          {grouped && <GroupHeader>{`Pending · ${pendingRows.length}`}</GroupHeader>}
+          {pendingRows.map((transaction) => (
+            <TransactionRow
+              key={transaction.id}
+              businessId={businessId}
+              transaction={transaction}
+              businessCurrency={businessCurrency}
+            />
+          ))}
+          {grouped && clearedRows.length > 0 && <GroupHeader>Cleared</GroupHeader>}
+          {clearedRows.map((transaction) => (
+            <TransactionRow
+              key={transaction.id}
+              businessId={businessId}
+              transaction={transaction}
+              businessCurrency={businessCurrency}
+            />
+          ))}
+        </TransactionTableFrame>
       )}
 
       {/* Same height with or without "Load more" (and as the skeleton footer): no shift. */}
@@ -255,33 +283,34 @@ function TransactionTable({ businessId, filters }: { businessId: string; filters
 function GroupHeader({ children }: { children: string }) {
   return (
     <TableRow className="hover:bg-background">
-      <TableCell colSpan={5} className="h-auto bg-background py-1.5 text-xs/4 font-medium text-muted-foreground uppercase">
+      <TableCell colSpan={COLUMN_COUNT} className="h-auto bg-background py-1.5 text-xs/4 font-medium text-muted-foreground uppercase">
         {children}
       </TableCell>
     </TableRow>
   );
 }
 
-function TransactionRow({ transaction, businessCurrency }: { transaction: Transaction; businessCurrency: string }) {
+function TransactionRow({
+  businessId,
+  transaction,
+  businessCurrency,
+}: {
+  businessId: string;
+  transaction: Transaction;
+  businessCurrency: string;
+}) {
   // Plaid's sign: positive is money out of the account, negative is money in.
   const outflow = !transaction.amount.startsWith("-");
-  const amount = formatMoney(transaction.amount, transaction.currency, { unsigned: true, businessCurrency });
+  const money = (value: string) => formatMoney(value, transaction.currency, { unsigned: true, businessCurrency });
+  const amount = money(transaction.amount);
   const category = formatCategory(transaction.category);
   const pending = transaction.pending;
+  const status = transaction.reconciliation_status ?? "pending";
+  const partial = status === "partial";
 
   return (
     <TableRow>
-      <TableCell>
-        <span className="flex items-center gap-2">
-          {formatShortDate(parseLocalDate(transaction.date))}
-          {pending && (
-            <span className="flex items-center gap-1 text-xs text-muted-foreground">
-              <ClockIcon className="size-[13px]" aria-hidden="true" />
-              Pending
-            </span>
-          )}
-        </span>
-      </TableCell>
+      <TableCell>{formatShortDate(parseLocalDate(transaction.date))}</TableCell>
       <TableCell>
         <span className="block truncate font-medium">{transaction.merchant_name || transaction.description}</span>
         {transaction.merchant_name && (
@@ -296,6 +325,17 @@ function TransactionRow({ transaction, businessCurrency }: { transaction: Transa
       <TableCell className="md:max-lg:hidden">
         <span className="block truncate">{category}</span>
       </TableCell>
+      <TableCell>
+        <MatchStatus status={status} detail={partial ? `${money(transaction.matched_amount)} matched` : undefined} />
+      </TableCell>
+      <TableCell>
+        <InvoiceChips
+          businessId={businessId}
+          invoices={transaction.invoices}
+          withAmounts={partial || transaction.invoices.length > 1}
+          money={money}
+        />
+      </TableCell>
       <TableCell
         className={cn(
           "text-right font-medium tabular-nums",
@@ -306,6 +346,45 @@ function TransactionRow({ transaction, businessCurrency }: { transaction: Transa
         {outflow ? "−" : "+"}
         {amount}
       </TableCell>
+      <TableCell className="py-0 pr-2 pl-0">
+        <TransactionRowMenu transaction={transaction} businessId={businessId} />
+      </TableCell>
     </TableRow>
+  );
+}
+
+/** One brand chip per invoice the transaction pays; each opens that invoice's sheet. */
+function InvoiceChips({
+  businessId,
+  invoices,
+  withAmounts,
+  money,
+}: {
+  businessId: string;
+  invoices: Transaction["invoices"];
+  withAmounts: boolean;
+  money: (value: string) => string;
+}) {
+  if (invoices.length === 0) return <span className="text-muted-foreground">–</span>;
+  return (
+    <ul className="flex flex-col items-start gap-1">
+      {invoices.map((invoice) => (
+        <li key={invoice.match_id} className="flex max-w-full min-w-0 items-center gap-1.5">
+          <Badge
+            variant="brand"
+            className="max-w-full min-w-0 rounded-xs no-underline hover:bg-secondary"
+            render={
+              <Link
+                to={`/b/${businessId}/invoices/${encodeURIComponent(invoice.invoice_id)}`}
+                aria-label={`Invoice ${invoice.invoice_number} · ${invoice.counterparty_name}`}
+              />
+            }
+          >
+            <span className="truncate">{invoice.invoice_number}</span>
+          </Badge>
+          {withAmounts && <span className="text-xs whitespace-nowrap text-muted-foreground">{money(invoice.amount)}</span>}
+        </li>
+      ))}
+    </ul>
   );
 }

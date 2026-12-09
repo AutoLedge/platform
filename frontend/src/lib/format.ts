@@ -53,6 +53,21 @@ export function formatMoney(
   return new Intl.NumberFormat('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)
 }
 
+/**
+ * The symbol `formatMoney` writes for `currency` ("$", "US$", "€"), for an amount field's prefix.
+ * Display only; falls back to the code.
+ */
+export function currencySymbol(currency: string, businessCurrency: string) {
+  const currencyDisplay = currency !== businessCurrency ? 'symbol' : 'narrowSymbol'
+  const locale = MONEY_LOCALE[businessCurrency] ?? OTHER_BUSINESS_LOCALE
+  try {
+    const parts = new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay }).formatToParts(0)
+    return parts.find((part) => part.type === 'currency')?.value ?? currency
+  } catch {
+    return currency
+  }
+}
+
 /** An invoice amount in its own currency: "$860.38" in the business currency, "US$45.00" otherwise. */
 export function formatInvoiceMoney(value: string, currency: string, businessCurrency: string) {
   return formatMoney(value, currency, { businessCurrency })

@@ -8,6 +8,8 @@ import { InvoiceForm } from "@/components/invoices/invoice-form";
 import { firstInvoiceField, type InvoiceActionData } from "@/components/invoices/invoice-form-model";
 import { getPendingFile, setPendingFile, usePendingFile } from "@/components/invoices/pending-files";
 import { StatusCell } from "@/components/invoices/invoice-cells";
+import { FindMatchDialog } from "@/components/reconciliation/find-match-dialog";
+import { SearchIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,6 +48,7 @@ function InvoiceSheet({ businessId, invoice }: { businessId: string; invoice?: S
   const [open, setOpen] = useState(true);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [finding, setFinding] = useState(false);
   const [dirty, setDirty] = useState(false);
   const onDirtyChange = useCallback((value: boolean) => setDirty(value), []);
 
@@ -105,6 +108,12 @@ function InvoiceSheet({ businessId, invoice }: { businessId: string; invoice?: S
                   {invoice.invoice_number}
                 </Badge>
                 <StatusCell invoice={invoice} remaining={false} />
+                {invoice.reconciliation_status !== "matched" && (
+                  <Button variant="outline" size="sm" onClick={() => setFinding(true)}>
+                    <SearchIcon data-icon="inline-start" />
+                    Find match
+                  </Button>
+                )}
                 <SheetDescription className="text-xs">
                   Added {formatShortDate(new Date(invoice.created_at))}
                   {invoice.created_by_name && ` by ${invoice.created_by_name}`}
@@ -127,6 +136,15 @@ function InvoiceSheet({ businessId, invoice }: { businessId: string; invoice?: S
           />
         </SheetContent>
       </Sheet>
+
+      {invoice && invoice.reconciliation_status !== "matched" && (
+        <FindMatchDialog
+          subject={{ kind: "invoice", invoice }}
+          open={finding}
+          onOpenChange={setFinding}
+          actionPath={`/b/${businessId}/invoices`}
+        />
+      )}
 
       {invoice && (
         <DeleteInvoiceDialog
