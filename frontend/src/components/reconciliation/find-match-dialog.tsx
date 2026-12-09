@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useFetcher, useParams } from "react-router";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { CheckIcon, InfoIcon, SearchXIcon, TriangleAlertIcon, Undo2Icon } from "lucide-react";
+import { MatchReasons } from "@/components/reconciliation/match-reasons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,7 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import type { Schemas } from "@/lib/api";
 import { currencySymbol, formatMoney, formatShortDate, parseLocalDate } from "@/lib/format";
-import { isZeroAmount, trimAmount } from "@/lib/reconciliation";
+import { isOutflow, isZeroAmount, trimAmount } from "@/lib/reconciliation";
 import { cn } from "@/lib/utils";
 import { useBusinessCurrency } from "@/queries/businesses";
 import { invoiceCandidatesQuery, transactionCandidatesQuery } from "@/queries/reconciliation";
@@ -44,9 +45,6 @@ export type FindMatchSubject =
   | { kind: "transaction"; transaction: MatchTransaction };
 
 const MAX_CANDIDATES = 50;
-
-/** Plaid's sign: positive is money out of the account, negative is money in. */
-const isOutflow = (amount: string) => !amount.trim().startsWith("-");
 
 export function FindMatchDialog({
   subject,
@@ -332,16 +330,7 @@ function CandidateRow({
       <div className="flex items-start gap-4 max-sm:flex-col">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           {side}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant="brand" className="rounded-xs font-sans">
-              Score {candidate.score}
-            </Badge>
-            {candidate.reasons.map((reason) => (
-              <Badge key={reason.code} variant="secondary" className="rounded-xs font-normal">
-                {reason.detail}
-              </Badge>
-            ))}
-          </div>
+          <MatchReasons score={candidate.score} reasons={candidate.reasons} />
         </div>
 
         <div className="flex flex-none items-center gap-3 self-center max-sm:self-stretch">
