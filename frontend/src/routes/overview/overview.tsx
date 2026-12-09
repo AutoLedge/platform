@@ -73,7 +73,7 @@ export default function Overview() {
       </section>
 
       <div className="grid grid-cols-1 gap-4 @min-[1000px]:grid-cols-3">
-        <CashFlowCard businessCurrency={businessCurrency} />
+        <CashFlowCard businessId={businessId} period={period} businessCurrency={businessCurrency} />
         <AttentionPanel businessId={businessId} />
       </div>
     </main>
@@ -136,7 +136,7 @@ function OutstandingCard({
   );
 }
 
-/** The teammate's forecast, unchanged in data and wording, in the KPI card's frame. */
+/** The projected cash position at the end of the selected period, in the KPI card's frame. */
 function ForecastCard({
   businessId,
   period,
@@ -163,7 +163,7 @@ function ForecastCard({
     state = {
       status: "ready",
       value: formatMoney(forecast.data.projected_cash_position, forecast.data.currency, { businessCurrency }),
-      help: "Baseline projected cash position",
+      help: forecast.data.method === "lightgbm" ? "ML projected cash position" : "Baseline projected cash position",
     };
   }
   // A live region (as before): the figure is announced when the period changes.
