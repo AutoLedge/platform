@@ -1,24 +1,34 @@
-"""Prepare and generate the business's deterministic baseline cash forecast."""
+"""Prepare and generate the business's baseline cash forecast.
+
+The default generator is the LightGBM daily cash-path model
+(`autoledge.forecasting.cash_path`). The v1 straight-line generator is kept for
+comparison and as a simple fallback a caller can choose explicitly.
+"""
 
 import datetime as dt
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 
+import numpy as np
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from autoledge.forecasting import cash_path
 from autoledge.models import (
     BaselineForecast,
     FinancialAccount,
     PlaidItem,
     Transaction,
 )
-from autoledge.schemas.forecast import ForecastResponse
+from autoledge.schemas.forecast import DailyForecastPoint, ForecastResponse
 
 HISTORY_DAYS = 90
+# The model also reads flows up to a year back when the bank history has them.
+MODEL_HISTORY_DAYS = cash_path.MAX_HISTORY_DAYS
+MONEY_STEP = Decimal("0.0001")  # the Money column scale
 MAX_DATA_AGE = timedelta(hours=48)
 SUPPORTED_PERIODS = frozenset({30, 60, 90})
 TRANSFER_IN = "TRANSFER_IN_ACCOUNT_TRANSFER"
@@ -41,6 +51,18 @@ class PreparedForecastData:
     starting_cash: Decimal
     average_daily_net_cash_flow: Decimal
     history_days: int
+    as_of_date: dt.date
+    # Daily money in and out of the cash accounts, oldest first, ending on
+    # as_of_date. Internal transfers between the cash accounts are excluded.
+    daily_inflow: tuple[Decimal, ...] = ()
+    daily_outflow: tuple[Decimal, ...] = ()
+
+
+@dataclass(frozen=True)
+class GeneratedForecast:
+    baseline: BaselineForecast
+    daily_projections: list[DailyForecastPoint]
+    method: str
 
 
 class ForecastDataPreparer:
@@ -130,7 +152,9 @@ class ForecastDataPreparer:
             if account.plaid_item_id is not None
         }
         items_by_id = {item.id: item for item in items}
-        if len(expected_item_ids) != len({account.plaid_item_id for account in accounts}):
+        if len(expected_item_ids) != len(
+            {account.plaid_item_id for account in accounts}
+        ):
             raise ForecastDataCondition(
                 "FORECAST_SYNC_INCOMPLETE",
                 "A cash account is not attached to a complete bank connection.",
@@ -138,7 +162,8 @@ class ForecastDataPreparer:
         if expected_item_ids != set(items_by_id):
             raise ForecastDataCondition(
                 "FORECAST_SYNC_INCOMPLETE",
-                "Bank connection details are unavailable for one or more cash accounts.",
+                "Bank connection details are unavailable for one or more "
+                "cash accounts.",
             )
         if any(not item.history_complete for item in items):
             raise ForecastDataCondition(
@@ -177,7 +202,8 @@ class ForecastDataPreparer:
         ):
             raise ForecastDataCondition(
                 "FORECAST_CURRENCY_UNSUPPORTED",
-                "Transactions in a different currency cannot be combined in this forecast.",
+                "Transactions in a different currency cannot be combined "
+                "in this forecast.",
             )
         return currency
 
@@ -197,14 +223,32 @@ class ForecastDataPreparer:
             now=now,
         )
         excluded_transfers = self._exclude_internal_cash_transfers(transactions)
+        as_of = now.date()
+        counted = [txn for txn in transactions if txn.id not in excluded_transfers]
+        recent_start = as_of - dt.timedelta(days=HISTORY_DAYS - 1)
         net_movement = -sum(
-            (
-                txn.amount
-                for txn in transactions
-                if txn.id not in excluded_transfers
-            ),
+            (txn.amount for txn in counted if txn.date >= recent_start),
             start=Decimal("0"),
         )
+        # A completed Plaid history sync covers at least HISTORY_DAYS, so quiet
+        # days before the first transaction are real zero-activity days.
+        earliest = min((txn.date for txn in counted), default=as_of)
+        history_start = max(
+            min(earliest, recent_start),
+            as_of - dt.timedelta(days=MODEL_HISTORY_DAYS - 1),
+        )
+        days = (as_of - history_start).days + 1
+        inflow = [Decimal("0")] * days
+        outflow = [Decimal("0")] * days
+        for txn in counted:
+            if not history_start <= txn.date <= as_of:
+                continue
+            index = (txn.date - history_start).days
+            # Plaid: positive = money out, negative = money in.
+            if txn.amount > 0:
+                outflow[index] += txn.amount
+            else:
+                inflow[index] -= txn.amount
         return PreparedForecastData(
             business_id=business_id,
             currency=currency,
@@ -214,22 +258,77 @@ class ForecastDataPreparer:
             ),
             average_daily_net_cash_flow=net_movement / Decimal(HISTORY_DAYS),
             history_days=HISTORY_DAYS,
+            as_of_date=as_of,
+            daily_inflow=tuple(inflow),
+            daily_outflow=tuple(outflow),
         )
 
 
 class BaselineForecastGenerator:
     """Generate the v1 straight-line projection from average daily cash flow."""
 
+    method = "straight_line"
+
     @staticmethod
-    def generate(data: PreparedForecastData, period: int) -> BaselineForecast:
-        return BaselineForecast(
+    def generate(data: PreparedForecastData, period: int) -> GeneratedForecast:
+        daily_projections = [
+            DailyForecastPoint(
+                date=data.as_of_date + timedelta(days=day),
+                projected_cash_position=(
+                    data.starting_cash + data.average_daily_net_cash_flow * Decimal(day)
+                ),
+            )
+            for day in range(period + 1)
+        ]
+        baseline = BaselineForecast(
             business_id=data.business_id,
             period=period,
-            projected_cash_position=(
-                data.starting_cash
-                + data.average_daily_net_cash_flow * Decimal(period)
-            ),
+            projected_cash_position=daily_projections[-1].projected_cash_position,
             currency=data.currency,
+        )
+        return GeneratedForecast(
+            baseline=baseline,
+            daily_projections=daily_projections,
+            method=BaselineForecastGenerator.method,
+        )
+
+
+class LightGBMForecastGenerator:
+    """Project the daily cash balance with the LightGBM cash-path model."""
+
+    method = "lightgbm"
+
+    @staticmethod
+    def generate(data: PreparedForecastData, period: int) -> GeneratedForecast:
+        history = cash_path.DailyCashHistory(
+            as_of=data.as_of_date,
+            inflow=np.array([float(v) for v in data.daily_inflow]),
+            outflow=np.array([float(v) for v in data.daily_outflow]),
+            current_balance=float(data.starting_cash),
+        )
+        changes = cash_path.predict_balance_changes(history, period)
+        daily_projections = [
+            DailyForecastPoint(
+                date=data.as_of_date + timedelta(days=day),
+                projected_cash_position=(
+                    data.starting_cash
+                    + Decimal(str(change)).quantize(
+                        MONEY_STEP, rounding=ROUND_HALF_EVEN
+                    )
+                ),
+            )
+            for day, change in enumerate(changes)
+        ]
+        baseline = BaselineForecast(
+            business_id=data.business_id,
+            period=period,
+            projected_cash_position=daily_projections[-1].projected_cash_position,
+            currency=data.currency,
+        )
+        return GeneratedForecast(
+            baseline=baseline,
+            daily_projections=daily_projections,
+            method=LightGBMForecastGenerator.method,
         )
 
 
@@ -239,16 +338,18 @@ class CashFlowForecastService:
     def __init__(
         self,
         db: Session,
-        baseline_generator: BaselineForecastGenerator | None = None,
+        baseline_generator: (
+            LightGBMForecastGenerator | BaselineForecastGenerator | None
+        ) = None,
     ) -> None:
         self.db = db
         self.data_preparer = ForecastDataPreparer()
-        self.baseline_generator = baseline_generator or BaselineForecastGenerator()
+        self.baseline_generator = baseline_generator or LightGBMForecastGenerator()
 
     def prepare_data(self, business_id: uuid.UUID) -> PreparedForecastData:
         now = datetime.now(UTC)
         today = now.date()
-        start_date = today - dt.timedelta(days=HISTORY_DAYS - 1)
+        start_date = today - dt.timedelta(days=MODEL_HISTORY_DAYS - 1)
 
         accounts = list(
             self.db.scalars(
@@ -310,7 +411,8 @@ class CashFlowForecastService:
             )
 
         data = self.prepare_data(business_id)
-        baseline = self.baseline_generator.generate(data, period)
+        generated = self.baseline_generator.generate(data, period)
+        baseline = generated.baseline
         statement = (
             pg_insert(BaselineForecast)
             .values(
@@ -335,6 +437,8 @@ class CashFlowForecastService:
             period=stored.period,
             projected_cash_position=stored.projected_cash_position,
             currency=stored.currency,
+            daily_projections=generated.daily_projections,
+            method=generated.method,
         )
         self.db.commit()
         return response

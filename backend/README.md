@@ -12,6 +12,7 @@ Python API for the platform, managed with [uv](https://docs.astral.sh/uv/). The 
 - [Plaid (Sandbox)](#plaid-sandbox)
 - [Invoices and invoice files](#invoices-and-invoice-files)
 - [Reconciliation](#reconciliation)
+- [Cash forecast](#cash-forecast)
 - [Code quality](#code-quality)
 - [Testing](#testing)
 - [Database migrations](#database-migrations)
@@ -270,6 +271,15 @@ uv run seed-invoices <business_id> --remove   # delete them again
 - For each invoice it writes an Invoice Template v1 workbook to `backend/seed_output/` (ignored by git; `--out <folder>` to change it), which the parser reads back with no warnings.
 - Running it again skips what exists. `--remove` keeps invoices with a confirmed match or a file: unmatch first.
 - It prints counts only.
+
+## Cash forecast
+
+`GET /businesses/{business_id}/forecast?period=30|60|90` returns the projected cash balance for every day from today to the end of the period, the end-of-period figure (also saved in `baseline_forecasts`) and the `method` used. The Overview page draws the daily path in its Cash flow card.
+
+- **Inputs.** The business's active depository accounts: their current balances, and up to 365 days of live transactions (pending included, internal transfers between those accounts excluded). The same freshness and history checks as before apply (balances and sync under 48 hours old, completed history sync, one currency, at least one transaction). Days before the first transaction, up to 90 days back, count as quiet days.
+- **Model (`method: "lightgbm"`, the default).** `src/autoledge/forecasting/cash_path.py` and the model file next to it (`cash_path_lgbm_v2.txt.gz`). One LightGBM model predicts the change in balance 1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60, 75 and 90 days ahead; the days in between are interpolated. Its inputs are built from the daily money in and out: balance against its 30- and 90-day average, minimum and maximum, net flows over 7 to 365 days, volatility, the same window one to three months earlier, day of month and month. Money values are divided by the business's average daily cash movement, so one model serves businesses of any size. It needs at least 60 days of history (the 90-day check above guarantees that).
+- **Straight line (`method: "straight_line"`).** The original v1 projection (today's balance plus the 90-day average daily net flow times the day) is kept as `BaselineForecastGenerator` and can be passed to `CashFlowForecastService` explicitly.
+- **How the model was chosen.** Chronological backtests on the public Berka (PKDD'99) bank dataset (4,500 accounts) and on a real small business's Chapter 11 monthly operating reports. The model beat a flat-balance forecast, the straight line and five pretrained time-series models (Chronos-2, Chronos-Bolt, TimesFM 2.5, TimesFM 3.0, Moirai 2.0). Public small-business transaction data is very scarce, so it should be retrained and re-validated on AutoLedge's own data as businesses connect.
 
 ## Code quality
 
