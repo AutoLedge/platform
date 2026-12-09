@@ -54,6 +54,25 @@ export function formatMoney(
 }
 
 /**
+ * "$60K", "€8K": a short axis label in the business currency, no decimals. For chart ticks only
+ * (the numbers are the chart's own, never an API amount).
+ */
+export function formatCompactMoney(value: number, businessCurrency: string) {
+  const locale = MONEY_LOCALE[businessCurrency] ?? OTHER_BUSINESS_LOCALE
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency: businessCurrency,
+      currencyDisplay: 'narrowSymbol',
+      notation: 'compact',
+      maximumFractionDigits: 0,
+    }).format(value)
+  } catch {
+    return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 0 }).format(value)
+  }
+}
+
+/**
  * The symbol `formatMoney` writes for `currency` ("$", "US$", "€"), for an amount field's prefix.
  * Display only; falls back to the code.
  */

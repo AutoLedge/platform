@@ -130,7 +130,7 @@ function BusinessForm({
           />
           {shownError && <p className="onboarding-error" id="business-name-error" role="alert">{shownError}</p>}
         </div>
-        <p className="onboarding-hint" id="business-name-hint">You can change your business name later in Settings.</p>
+        <p className="onboarding-hint" id="business-name-hint">This is the name your team sees across AutoLedge.</p>
         <div className="onboarding-field">
           <label className="onboarding-label" htmlFor="business-currency">Currency</label>
           <select

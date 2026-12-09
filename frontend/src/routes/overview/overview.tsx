@@ -1,106 +1,175 @@
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { useParams } from 'react-router'
-import PeriodSelector, { type ForecastPeriod } from '@/components/PeriodSelector'
-import DashboardIcon from '@/components/DashboardIcon'
-import { ApiError } from '@/lib/api'
-import { formatMoney } from '@/lib/format'
-import { useBusinessCurrency } from '@/queries/businesses'
-import { forecastQuery } from '@/queries/forecast'
-import '@/components/forecast.css'
+import { useState } from "react";
+import { useParams } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import PeriodSelector, { type ForecastPeriod } from "@/components/PeriodSelector";
+import { AttentionPanel } from "@/components/overview/attention-panel";
+import { CashFlowCard } from "@/components/overview/cash-flow-card";
+import { greeting, todayText } from "@/components/overview/greeting";
+import { KpiAmount, KpiCard } from "@/components/overview/kpi-card";
+import { ApiError, type Schemas } from "@/lib/api";
+import { formatMoney } from "@/lib/format";
+import { isZeroAmount, unmatchedTransactionsPath } from "@/lib/reconciliation";
+import { useBusiness } from "@/queries/businesses";
+import { forecastQuery } from "@/queries/forecast";
+import { reconciliationSummaryQuery } from "@/queries/reconciliation";
+// PeriodSelector's width and focus ring (the teammate's file, unchanged).
+import "@/components/forecast.css";
 
-const attentionItems = [
-  { tone: 'danger', icon: 'alert' as const, text: '3 transactions couldn’t be reconciled' },
-  { tone: 'warning', icon: 'alert' as const, text: 'Invoice #432 is 14 days overdue' },
-  { tone: 'success', icon: 'check' as const, text: 'Bank reconciliation completed' },
-]
+type Summary = Schemas["ReconciliationSummary"];
+type Outstanding = "receivables_outstanding" | "payables_outstanding";
 
+// SPEC-OVERVIEW (design/n24-overview). The one page with a visible title. The loader has started
+// the summary; every widget shows its own skeleton and its own error, so one failure hides nothing
+// else. Amounts are the API's strings in their own currency, never added in the browser.
 export default function Overview() {
-  const businessId = useParams().businessId!
-  const businessCurrency = useBusinessCurrency(businessId)
-  const [period, setPeriod] = useState<ForecastPeriod>(30)
-  const forecast = useQuery(forecastQuery(businessId, period))
-
-  const forecastError =
-    forecast.error instanceof ApiError &&
-    forecast.error.detail !== null &&
-    typeof forecast.error.detail === 'object' &&
-    'message' in forecast.error.detail &&
-    typeof forecast.error.detail.message === 'string'
-      ? forecast.error.detail.message
-      : 'The forecast could not be loaded. Try again later.'
+  const businessId = useParams().businessId!;
+  const business = useBusiness(businessId);
+  const businessCurrency = business.currency;
+  const [period, setPeriod] = useState<ForecastPeriod>(30);
+  const summary = useQuery(reconciliationSummaryQuery(businessId));
+  const now = new Date();
 
   return (
-    <main className="page-content overview-page">
-      <div className="page-heading overview-heading">
-        <div>
-          <p className="eyebrow">MONDAY, OCTOBER 12, 2026</p>
-          <h1>Good morning, Ahmed</h1>
-          <p className="page-subtitle">Here’s what’s going on with your business...</p>
+    <main className="@container mx-auto flex w-full max-w-[1240px] flex-col gap-4 px-8 pt-6 pb-10 max-md:px-4">
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl/8 font-semibold tracking-normal text-foreground">{greeting(now)}</h1>
+          <p className="mt-1 text-[13px] text-muted-foreground">
+            {todayText(now)} · Here’s what’s going on with {business.name}.
+          </p>
         </div>
         <PeriodSelector value={period} onChange={setPeriod} />
+      </header>
+
+      <section
+        aria-label="Key figures"
+        className="grid grid-cols-1 gap-4 @min-[480px]:grid-cols-2 @min-[900px]:grid-cols-4"
+      >
+        <OutstandingCard
+          caption="Accounts receivable"
+          field="receivables_outstanding"
+          link={{ to: `/b/${businessId}/invoices?direction=receivable`, label: "View receivables" }}
+          summary={summary}
+          businessCurrency={businessCurrency}
+        />
+        <OutstandingCard
+          caption="Accounts payable"
+          field="payables_outstanding"
+          link={{ to: `/b/${businessId}/invoices?direction=payable`, label: "View payables" }}
+          summary={summary}
+          businessCurrency={businessCurrency}
+        />
+        <KpiCard
+          caption="Unmatched transactions"
+          state={
+            summary.isPending
+              ? { status: "loading" }
+              : summary.isError
+                ? { status: "error", onRetry: () => void summary.refetch() }
+                : unmatchedState(summary.data, unmatchedTransactionsPath(businessId))
+          }
+        />
+        <ForecastCard businessId={businessId} period={period} businessCurrency={businessCurrency} />
+      </section>
+
+      <div className="grid grid-cols-1 gap-4 @min-[1000px]:grid-cols-3">
+        <CashFlowCard businessCurrency={businessCurrency} />
+        <AttentionPanel businessId={businessId} />
       </div>
-
-      <section className="metric-grid" aria-label="Financial summary">
-        <article className="metric-card"><p className="metric-label">Cash balance</p><p className="metric-value">$48,000</p><p className="metric-foot"><span className="positive">↗ 7.2%</span> vs last month</p></article>
-        <article className="metric-card"><p className="metric-label">Accounts receivable</p><p className="metric-value">$12,000</p><p className="metric-foot"><span className="negative">8</span> Outstanding invoices</p></article>
-        <article className="metric-card"><p className="metric-label">Accounts payable</p><p className="metric-value">$7,320</p><p className="metric-foot"><span className="negative">5</span> Accounts payable</p></article>
-        <article className="metric-card" aria-live="polite">
-          <p className="metric-label">Projected cash in {period} days</p>
-          {forecast.isError ? (
-            <>
-              <p className="metric-value">Unavailable</p>
-              <p className="metric-foot forecast-message">{forecastError}</p>
-            </>
-          ) : forecast.data === undefined ? (
-            <p className="metric-value">Loading…</p>
-          ) : (
-            <>
-              <p className="metric-value">
-                {formatMoney(forecast.data.projected_cash_position, forecast.data.currency, { businessCurrency })}
-              </p>
-              <p className="metric-foot">Baseline projected cash position</p>
-            </>
-          )}
-        </article>
-      </section>
-
-      <section className="overview-panels">
-        <article className="panel cash-flow-panel">
-          <div className="panel-heading">
-            <div><h2>Cash flow</h2><p className="panel-caption">Balance over the last 30 days</p></div>
-            <button className="subtle-select" type="button">Monthly <span className="chevron" /></button>
-          </div>
-          <div className="chart-wrap" role="img" aria-label="Cash flow trend rising over the last 30 days">
-            <div className="chart-y-labels"><span>$60k</span><span>$45k</span><span>$30k</span><span>$15k</span><span>$0</span></div>
-            <svg className="cash-chart" viewBox="0 0 600 230" preserveAspectRatio="none" aria-hidden="true">
-              <defs><linearGradient id="cash-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#8b5cf6" stopOpacity=".22" /><stop offset="100%" stopColor="#8b5cf6" stopOpacity="0" /></linearGradient></defs>
-              <path className="chart-gridline" d="M0 18H600M0 66H600M0 114H600M0 162H600M0 210H600" />
-              <path d="M0 190 L110 136 L220 141 L330 91 L440 102 L600 32 L600 210 L0 210Z" fill="url(#cash-area)" />
-              <path className="chart-line" d="M0 190 L110 136 L220 141 L330 91 L440 102 L600 32" />
-              <circle cx="600" cy="32" r="4" className="chart-point" />
-            </svg>
-          </div>
-          <div className="chart-x-labels"><span>Sep 13</span><span>Sep 20</span><span>Sep 27</span><span>Oct 4</span><span>Oct 12</span></div>
-        </article>
-
-        <article className="panel attention-panel">
-          <div className="panel-heading">
-            <div><h2>Needs attention</h2><p className="panel-caption">A few things to review</p></div>
-            <button className="text-link" type="button">View all <DashboardIcon name="arrow" size={16} /></button>
-          </div>
-          <ul className="attention-list">
-            {attentionItems.map((item) => (
-              <li className={`attention-item ${item.tone}`} key={item.text}>
-                <DashboardIcon name={item.icon} size={20} />
-                <span>{item.text}</span>
-                <DashboardIcon name="arrow" size={16} />
-              </li>
-            ))}
-          </ul>
-        </article>
-      </section>
-      <p className="data-note">Other dashboard figures are sample data for preview.</p>
     </main>
-  )
+  );
+}
+
+function unmatchedState(data: Summary, to: string) {
+  // Counts of rows (integers), not money: adding them is safe.
+  const count = data.transactions.unmatched + data.transactions.partial;
+  return {
+    status: "ready" as const,
+    value: count,
+    help: count === 0 ? "Everything has an invoice" : "No invoice yet",
+    link: { to, label: "Find matches" },
+  };
+}
+
+/**
+ * Receivables or payables still outstanding in the business currency (0.00 when it has none).
+ * Each other currency gets an "Also …" line in its own currency: no total across currencies.
+ */
+function OutstandingCard({
+  caption,
+  field,
+  link,
+  summary,
+  businessCurrency,
+}: {
+  caption: string;
+  field: Outstanding;
+  link: { to: string; label: string };
+  summary: { data: Summary | undefined; isPending: boolean; isError: boolean; refetch: () => unknown };
+  businessCurrency: string;
+}) {
+  if (summary.isPending) return <KpiCard caption={caption} state={{ status: "loading" }} />;
+  if (summary.isError || !summary.data)
+    return <KpiCard caption={caption} state={{ status: "error", onRetry: () => void summary.refetch() }} />;
+
+  const own = summary.data.amounts.find((row) => row.currency === businessCurrency);
+  const others = summary.data.amounts.filter((row) => row.currency !== businessCurrency && !isZeroAmount(row[field]));
+  return (
+    <KpiCard
+      caption={caption}
+      state={{
+        status: "ready",
+        value: formatMoney(own?.[field] ?? "0", businessCurrency, { businessCurrency }),
+        help: (
+          <>
+            <span>Outstanding</span>
+            {others.map((row) => (
+              <span key={row.currency}>
+                Also <KpiAmount>{formatMoney(row[field], row.currency, { businessCurrency })}</KpiAmount>
+              </span>
+            ))}
+          </>
+        ),
+        link,
+      }}
+    />
+  );
+}
+
+/** The teammate's forecast, unchanged in data and wording, in the KPI card's frame. */
+function ForecastCard({
+  businessId,
+  period,
+  businessCurrency,
+}: {
+  businessId: string;
+  period: ForecastPeriod;
+  businessCurrency: string;
+}) {
+  const forecast = useQuery(forecastQuery(businessId, period));
+  const caption = `Projected cash in ${period} days`;
+
+  let state: Parameters<typeof KpiCard>[0]["state"];
+  if (forecast.isError) {
+    const detail = forecast.error instanceof ApiError ? forecast.error.detail : null;
+    const message =
+      detail !== null && typeof detail === "object" && "message" in detail && typeof detail.message === "string"
+        ? detail.message
+        : "The forecast could not be loaded. Try again later.";
+    state = { status: "error", message, onRetry: () => void forecast.refetch() };
+  } else if (forecast.data === undefined) {
+    state = { status: "loading" };
+  } else {
+    state = {
+      status: "ready",
+      value: formatMoney(forecast.data.projected_cash_position, forecast.data.currency, { businessCurrency }),
+      help: "Baseline projected cash position",
+    };
+  }
+  // A live region (as before): the figure is announced when the period changes.
+  return (
+    <div aria-live="polite" className="contents">
+      <KpiCard caption={caption} state={state} />
+    </div>
+  );
 }
