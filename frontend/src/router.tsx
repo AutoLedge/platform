@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import { createBrowserRouter } from "react-router";
 import { requireAuth, requireGuest } from "./lib/auth";
+import LoadingScreen from "@/components/loading-screen";
 import ErrorPage, { PageErrorBoundary } from "@/routes/error-page";
 import Login, { loginAction } from "@/routes/auth/login";
 import Signup, { signupAction } from "@/routes/auth/signup";
@@ -37,7 +38,7 @@ const lazyComponent = (load: () => Promise<{ default: ComponentType }>) => ({
 
 export const router = createBrowserRouter([
   {
-    HydrateFallback: () => <p>Loading…</p>,
+    HydrateFallback: LoadingScreen,
     ErrorBoundary: ErrorPage, // catches errors from every route below, plus unknown URLs
     children: [
       // ── Unprotected: only for signed-out users (in the main bundle: they're the entry pages) ──
