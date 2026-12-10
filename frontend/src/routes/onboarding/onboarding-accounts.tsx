@@ -1,9 +1,11 @@
 import { Link, useParams } from 'react-router'
 import ConnectedAccountsList from '@/components/ConnectedAccountsList'
-import { OnboardingAside, OnboardingPage } from '@/components/Onboarding'
+import { ArrowLeftIcon, ArrowRightIcon, LandmarkIcon, PlusIcon } from 'lucide-react'
+import { OnboardingActions, OnboardingAside, OnboardingCard, OnboardingPage } from '@/components/Onboarding'
 import PlaidLinkButton from '@/components/PlaidLinkButton'
+import { buttonVariants } from '@/components/ui/button'
 
-// Figma: AutoLedge / Onboarding · Connect accounts (62:130). `/b/:businessId/onboarding/accounts`.
+// `/b/:businessId/onboarding/accounts`.
 // Connecting is optional: Continue is always enabled. The route's action is the shared
 // plaidRouteAction, so connecting here works exactly as on the Connections page.
 // The design's "Accounting software" block and "Import transactions from" select are omitted.
@@ -31,36 +33,39 @@ export default function OnboardingAccounts() {
         />
       }
     >
-      <section className="onboarding-card onboarding-form">
-        <h2>Your connected accounts</h2>
-        <p className="onboarding-card-intro">Keep your books and bank activity in sync.</p>
-        <hr className="onboarding-divider" />
-        <h3 className="onboarding-label">Bank accounts</h3>
-        <ConnectedAccountsList
-          businessId={businessId}
-          variant="card"
-          empty={
-            <div className="onboarding-empty">
-              <p>No accounts connected yet. You can connect your bank later in Connections.</p>
-            </div>
-          }
-        />
-        <div className="onboarding-connect">
+      <OnboardingCard title="Your connected accounts" intro="Keep your books and bank activity in sync.">
+        <div className="flex flex-col gap-3">
+          <h3 className="text-xs/4 font-medium tracking-[.04em] text-muted-foreground uppercase">Bank accounts</h3>
+          <ConnectedAccountsList
+            businessId={businessId}
+            variant="card"
+            empty={
+              <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-input px-4 py-8 text-center">
+                <LandmarkIcon className="size-5 text-muted-foreground" aria-hidden="true" />
+                <p className="text-[13px] text-muted-foreground">No accounts connected yet. You can connect your bank later in Connections.</p>
+              </div>
+            }
+          />
           <PlaidLinkButton
             key={businessId}
             businessId={businessId}
             actionPath={`/b/${businessId}/onboarding/accounts`}
-            label="+ Connect an account"
-            className="onboarding-button is-link"
+            label="Connect an account"
+            icon={<PlusIcon aria-hidden="true" className="size-3.5" />}
+            className={buttonVariants({ variant: 'outline-primary' })}
+            wrapperClassName="items-start"
           />
         </div>
-        <hr className="onboarding-divider" />
-        <div className="onboarding-actions">
-          <Link className="onboarding-button is-secondary" to={`/b/${businessId}/onboarding/business`}>← Back</Link>
-          <Link className="onboarding-button is-text" to={`/b/${businessId}`}>Save and exit</Link>
-          <Link className="onboarding-button is-primary onboarding-actions-end" to={`/b/${businessId}/onboarding/review`}>Continue →</Link>
-        </div>
-      </section>
+        <OnboardingActions>
+          <Link className={buttonVariants({ variant: 'outline', size: 'lg' })} to={`/b/${businessId}/onboarding/business`}>
+            <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Back
+          </Link>
+          <Link className={buttonVariants({ variant: 'ghost', size: 'lg' })} to={`/b/${businessId}`}>Save and exit</Link>
+          <Link className={buttonVariants({ size: 'lg', className: 'min-w-36' })} to={`/b/${businessId}/onboarding/review`}>
+            Continue <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
+          </Link>
+        </OnboardingActions>
+      </OnboardingCard>
     </OnboardingPage>
   )
 }
