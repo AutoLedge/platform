@@ -9,7 +9,8 @@
  * in the app comes from these variables. Never put a hex value in a component:
  * use them through Tailwind classes (bg-primary, text-muted-foreground, …).
  */
-:root {
+:root,
+.light {
   color-scheme: light;
   font-synthesis: none;
   text-rendering: optimizeLegibility;

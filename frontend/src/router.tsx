@@ -23,6 +23,7 @@ import { overviewLoader } from "@/routes/overview/overview-loaders";
 import { reconciliationRouteAction } from "@/routes/reconciliation/reconciliation-actions";
 import { reconciliationLoader } from "@/routes/reconciliation/reconciliation-loaders";
 import { pageModules } from "@/routes/shell/page-modules";
+import { settingsAction } from "@/routes/settings/settings-actions";
 
 /**
  * Code-splitting: the shell and every page component load on demand, so the sign-in pages don't
@@ -92,7 +93,7 @@ export const router = createBrowserRouter([
                 ],
               },
               { path: "connections", lazy: lazyComponent(pageModules.connections), loader: connectionsLoader, action: plaidRouteAction, handle: { title: "Connections" } satisfies RouteHandle },
-              { path: "settings", lazy: lazyComponent(pageModules.settings), handle: { title: "Settings" } satisfies RouteHandle },
+              { path: "settings", lazy: lazyComponent(pageModules.settings), action: settingsAction, handle: { title: "Settings" } satisfies RouteHandle },
 
               // Onboarding for an existing business: owners only (others go to the dashboard).
               // No component: the parent only renders its <Outlet />.

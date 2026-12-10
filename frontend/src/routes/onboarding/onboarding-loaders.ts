@@ -72,33 +72,44 @@ export async function createBusinessAction({ request }: ActionFunctionArgs) {
   throw redirect(exit ? `/b/${business.id}` : `/b/${business.id}/onboarding/accounts`);
 }
 
-// Step 1, edit mode: sends only what changed (name, currency or both), and nothing when neither did.
-export async function updateBusinessAction({ request, params }: ActionFunctionArgs) {
-  const businessId = params.businessId!;
-  const { name, currency, exit } = await readBusinessForm(request);
+/**
+ * Saves a business's name and currency, sending only what changed (and nothing when neither did).
+ * Returns the message to show for a form problem; anything else is thrown for the error page.
+ */
+export async function saveBusinessDetails(
+  businessId: string,
+  { name, currency }: { name: string; currency: string },
+): Promise<string | null> {
   const error = invalidName(name);
-  if (error) return { error };
+  if (error) return error;
 
   const current = await queryClient.ensureQueryData(businessQuery(businessId));
   // The list, or the business's own currency when it is outside the list (the select offers it too).
-  if (!isSupportedCurrency(currency) && currency !== current.currency) return { error: CURRENCY_ERROR };
+  if (!isSupportedCurrency(currency) && currency !== current.currency) return CURRENCY_ERROR;
 
   const patch: Schemas["BusinessUpdate"] = {};
   if (name !== current.name) patch.name = name;
   if (currency !== current.currency) patch.currency = currency;
-  if (Object.keys(patch).length > 0) {
-    try {
-      await apiFetch<Schemas["BusinessResponse"]>(`/businesses/${encodeURIComponent(businessId)}`, {
-        method: "PATCH",
-        json: patch,
-      });
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 422) return { error: apiErrorMessage(error) };
-      throw error;
-    }
-    // Every page shows money against the business currency: they all pick up the change.
-    await queryClient.invalidateQueries({ queryKey: businessKeys.all });
+  if (Object.keys(patch).length === 0) return null;
+  try {
+    await apiFetch<Schemas["BusinessResponse"]>(`/businesses/${encodeURIComponent(businessId)}`, {
+      method: "PATCH",
+      json: patch,
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 422) return apiErrorMessage(error);
+    throw error;
   }
+  // Every page shows money against the business currency: they all pick up the change.
+  await queryClient.invalidateQueries({ queryKey: businessKeys.all });
+  return null;
+}
 
+// Step 1, edit mode.
+export async function updateBusinessAction({ request, params }: ActionFunctionArgs) {
+  const businessId = params.businessId!;
+  const { name, currency, exit } = await readBusinessForm(request);
+  const error = await saveBusinessDetails(businessId, { name, currency });
+  if (error) return { error };
   throw redirect(exit ? `/b/${businessId}` : `/b/${businessId}/onboarding/${nextStep(request)}`);
 }
