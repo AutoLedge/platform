@@ -206,3 +206,8 @@
   button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   ::selection { color: var(--primary-foreground); background: var(--primary); }
 }
+
+@keyframes loading-bar {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
