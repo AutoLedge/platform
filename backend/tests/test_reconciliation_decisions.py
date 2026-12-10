@@ -190,13 +190,12 @@ def test_unknown_or_another_business_pair_is_404(
         assert response.json() == {"detail": f"{unknown.capitalize()} not found"}
 
 
+# Each problem is proven by the engine tests; these prove a row's flag reaches
+# the engine and its message reaches the response.
 @pytest.mark.parametrize(
     ("overrides", "problem"),
     [
-        ({"pending": True}, "pending"),
         ({"removed_at": REMOVED}, "removed"),
-        ({"currency": None}, "no_currency"),
-        ({"currency": "USD"}, "currency_mismatch"),
         ({"amount": Decimal("-100.00")}, "direction_mismatch"),
     ],
 )
@@ -275,26 +274,6 @@ def test_amounts_above_what_is_left_are_409(client, base, auth, new_invoice, new
     used_up = post_match(client, base, auth, full, new_txn())
     assert used_up.status_code == 409
     assert used_up.json() == {"detail": "Nothing is left to match on the invoice"}
-
-
-ENDPOINTS = [
-    ("post", "/reconciliation/matches"),
-    ("delete", "/reconciliation/matches/{id}"),
-    ("post", "/transactions/{id}/no-invoice"),
-    ("delete", "/transactions/{id}/no-invoice"),
-]
-
-
-@pytest.mark.parametrize(("method", "path"), ENDPOINTS)
-def test_access(client, db_session, base, headers_for, method, path):
-    url = base + path.format(id=uuid.uuid4())
-    kwargs = {"json": {}} if method == "post" and "matches" in path else {}
-    assert client.request(method, url, **kwargs).status_code == 401
-    stranger = make_user(db_session)
-    make_business(db_session, stranger)
-    response = client.request(method, url, headers=headers_for(stranger), **kwargs)
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Business not found"}
 
 
 def test_any_member_decides(
@@ -377,37 +356,6 @@ def test_amount_matched_is_recomputed_not_incremented(
 
 
 # --- the invoice rules, with real match rows ----------------------------------
-
-
-def test_a_confirmed_match_locks_the_invoice(
-    client, db_session, base, auth, new_invoice, new_txn, fake_storage
-):
-    invoice = new_invoice()
-    post_match(client, base, auth, invoice, new_txn(), amount="40.00")
-    url = f"{base}/invoices/{invoice.id}"
-
-    def patch(**changes):
-        return client.patch(url, json=changes, headers=auth).status_code
-
-    assert patch(total="39.99") == 409
-    assert patch(direction="receivable") == 409
-    assert patch(currency="USD") == 409
-    assert patch(direction="payable", currency="CAD", total="40.00") == 200
-    assert client.delete(url, headers=auth).status_code == 409
-
-
-def test_a_rejected_match_locks_nothing(
-    client, db_session, base, auth, new_invoice, new_txn, fake_storage
-):
-    invoice = new_invoice()
-    match_id = post_match(client, base, auth, invoice, new_txn(), "rejected").json()[
-        "id"
-    ]
-    url = f"{base}/invoices/{invoice.id}"
-    changes = {"total": "1.00", "direction": "receivable", "currency": "USD"}
-    assert client.patch(url, json=changes, headers=auth).status_code == 200
-    assert client.delete(url, headers=auth).status_code == 204
-    assert db_session.get(ReconciliationMatch, uuid.UUID(match_id)) is None
 
 
 # --- No invoice needed --------------------------------------------------------

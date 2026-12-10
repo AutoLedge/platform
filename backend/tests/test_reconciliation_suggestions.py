@@ -2,11 +2,9 @@
 
 import base64
 import datetime as dt
-import uuid
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import event
 
 from autoledge.models import InvoiceDirection, MatchStatus
 from autoledge.services import reconciliation_store as store
@@ -19,6 +17,7 @@ from tests.factories import (
     make_transaction,
     make_user,
 )
+from tests.support import count_statements
 
 MARKED = dt.datetime(2026, 12, 1, tzinfo=dt.UTC)
 MONEY = {"total", "remaining", "amount"}
@@ -110,21 +109,6 @@ def confirm(client, base, auth, invoice, txn, **extra):
     response = client.post(f"{base}/reconciliation/matches", json=body, headers=auth)
     assert response.status_code == 201, response.text
     return response.json()
-
-
-def count_statements(db_session, call) -> int:
-    statements = []
-
-    def counter(*args):
-        statements.append(args)
-
-    connection = db_session.connection()
-    event.listen(connection, "before_cursor_execute", counter)
-    try:
-        call()
-    finally:
-        event.remove(connection, "before_cursor_execute", counter)
-    return len(statements)
 
 
 # --- suggestions --------------------------------------------------------------
@@ -326,21 +310,3 @@ def test_candidates_not_found(client, db_session, base, auth, new_txn):
     ]:
         response = client.get(base + path, headers=auth)
         assert response.status_code == 404, path
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "/reconciliation/suggestions",
-        "/invoices/{id}/candidates",
-        "/transactions/{id}/candidates",
-    ],
-)
-def test_access(client, db_session, base, headers_for, path):
-    url = base + path.format(id=uuid.uuid4())
-    assert client.get(url).status_code == 401
-    stranger = make_user(db_session)
-    make_business(db_session, stranger)
-    response = client.get(url, headers=headers_for(stranger))
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Business not found"}

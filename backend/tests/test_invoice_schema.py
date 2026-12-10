@@ -10,9 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from autoledge.models import (
     Counterparty,
     Invoice,
-    InvoiceDirection,
     InvoiceFile,
-    ReconciliationStatus,
 )
 from tests.factories import (
     make_business,
@@ -21,8 +19,6 @@ from tests.factories import (
     make_invoice_file,
     make_user,
 )
-
-INVOICE_TABLES = ("counterparties", "invoices", "invoice_files")
 
 
 def assert_rejected(session, constraint, action):
@@ -46,26 +42,6 @@ def setup(db_session):
 # --- tables ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("table", INVOICE_TABLES)
-def test_table_exists_with_rls_and_no_policies(db_session, table):
-    rls = db_session.scalar(
-        text(
-            "select rowsecurity from pg_tables "
-            "where schemaname = 'public' and tablename = :t"
-        ),
-        {"t": table},
-    )
-    assert rls is True
-    policies = db_session.scalar(
-        text(
-            "select count(*) from pg_policies "
-            "where schemaname = 'public' and tablename = :t"
-        ),
-        {"t": table},
-    )
-    assert policies == 0
-
-
 # --- counterparties ----------------------------------------------------------
 
 
@@ -76,12 +52,6 @@ def test_same_normalized_name_twice_in_a_business_is_rejected(db_session, setup)
         "counterparties_business_id_normalized_name_key",
         lambda: make_counterparty(db_session, business, name=" ACME Supplies Ltd "),
     )
-
-
-def test_same_normalized_name_in_another_business_is_fine(db_session, setup):
-    owner, _, _ = setup
-    other = make_business(db_session, owner, name="Other Co")
-    make_counterparty(db_session, other)  # no error
 
 
 @pytest.mark.parametrize(
@@ -107,16 +77,6 @@ def test_blank_counterparty_names_are_rejected(
 # --- invoices: status and defaults -------------------------------------------
 
 
-def test_new_invoice_defaults(db_session, setup):
-    _, business, counterparty = setup
-    invoice = make_invoice(db_session, business, counterparty)
-    # eager_defaults: the server values are loaded by the INSERT itself.
-    assert invoice.amount_matched == Decimal("0")
-    assert invoice.reconciliation_status == ReconciliationStatus.UNMATCHED
-    assert invoice.created_at is not None
-    assert invoice.updated_at is not None
-
-
 def test_status_is_computed_from_the_amounts(db_session, setup):
     _, business, counterparty = setup
     invoice = make_invoice(db_session, business, counterparty, total=Decimal("100.00"))
@@ -135,32 +95,6 @@ def test_status_is_computed_from_the_amounts(db_session, setup):
 
 
 # --- invoices: accepted ------------------------------------------------------
-
-
-def test_due_date_equal_to_issue_date_is_fine(db_session, setup):
-    _, business, counterparty = setup
-    day = dt.date(2026, 11, 15)
-    make_invoice(db_session, business, counterparty, issue_date=day, due_date=day)
-
-
-def test_no_due_date_is_fine(db_session, setup):
-    _, business, counterparty = setup
-    make_invoice(db_session, business, counterparty, due_date=None)
-
-
-def test_same_number_for_another_counterparty_is_fine(db_session, setup):
-    _, business, counterparty = setup
-    second = make_counterparty(db_session, business, name="Beta Services")
-    make_invoice(db_session, business, counterparty, number="INV-7")
-    make_invoice(db_session, business, second, number="INV-7")
-
-
-def test_same_number_in_the_other_direction_is_fine(db_session, setup):
-    _, business, counterparty = setup
-    make_invoice(db_session, business, counterparty, direction=InvoiceDirection.PAYABLE)
-    make_invoice(
-        db_session, business, counterparty, direction=InvoiceDirection.RECEIVABLE
-    )
 
 
 # --- invoices: rejected ------------------------------------------------------

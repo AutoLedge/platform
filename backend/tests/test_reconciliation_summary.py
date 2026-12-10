@@ -4,12 +4,10 @@ import datetime as dt
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import event
 
 from autoledge.api.routes.reconciliation import build_summary
 from autoledge.models import InvoiceDirection, MatchStatus
 from tests.factories import (
-    add_member,
     make_business,
     make_counterparty,
     make_financial_account,
@@ -18,6 +16,7 @@ from tests.factories import (
     make_transaction,
     make_user,
 )
+from tests.support import count_statements
 
 PAST, FUTURE = dt.date(2026, 1, 31), dt.date(2099, 12, 31)
 PAYABLE, RECEIVABLE = InvoiceDirection.PAYABLE, InvoiceDirection.RECEIVABLE
@@ -218,25 +217,7 @@ def test_zero_amount_transaction_is_neither_in_nor_out(db_session, business):
 
 def test_a_constant_number_of_queries(db_session, business, owner):
     build_dataset(db_session, business, owner)
-    statements = []
-
-    def count(*args):
-        statements.append(args)
-
-    connection = db_session.connection()
-    event.listen(connection, "before_cursor_execute", count)
-    try:
-        build_summary(db_session, business.id)
-    finally:
-        event.remove(connection, "before_cursor_execute", count)
-    assert len(statements) == 8  # counts and amounts 4, suggestions 3, attention 1
-
-
-def test_access(client, db_session, business, url, headers_for):
-    assert client.get(url).status_code == 401
-    stranger = make_user(db_session)
-    make_business(db_session, stranger)
-    assert client.get(url, headers=headers_for(stranger)).status_code == 404
-    member = make_user(db_session)
-    add_member(db_session, business, member)
-    assert client.get(url, headers=headers_for(member)).status_code == 200
+    statements = count_statements(
+        db_session, lambda: build_summary(db_session, business.id)
+    )
+    assert statements == 8  # counts and amounts 4, suggestions 3, attention 1

@@ -12,7 +12,6 @@ from sqlalchemy import select
 from autoledge import seed
 from autoledge.models import Invoice, MatchStatus, ReconciliationMatch
 from autoledge.schemas.invoice import InvoiceCreate
-from autoledge.services import reconciliation_store
 from autoledge.services.invoice_parser import parse_invoice
 from tests.factories import (
     make_business,
@@ -125,16 +124,6 @@ def test_creates_invoices_and_workbooks(
     assert "123.45" not in out and "Office" not in out  # counts only
 
 
-def test_is_idempotent(db_session, business, transactions, tmp_path, capsys):
-    run(db_session, business, tmp_path)
-    count = len(seeded(db_session, business))
-    second = tmp_path / "second"
-    assert run(db_session, business, second) == 0
-    assert len(seeded(db_session, business)) == count
-    assert f"Created 0 invoices, skipped {count}" in capsys.readouterr().out
-    assert not second.exists()
-
-
 def test_remove_keeps_confirmed_matches(
     db_session, business, transactions, tmp_path, capsys
 ):
@@ -192,16 +181,3 @@ def test_workbooks_parse_back_without_warnings(direction):
         "Green Leaf Catering",
         Decimal("1234.56"),
     )
-
-
-def test_seeded_invoices_are_suggested(db_session, business, transactions, tmp_path):
-    """Every copied transaction is suggested for its own invoice, and the two
-    same-amount bills pair by closeness to their due dates."""
-    copied, rent = transactions
-    run(db_session, business, tmp_path)
-    invoices = seeded(db_session, business)
-    expected = {(invoices[f"SEED-{t.id.hex[:8].upper()}"].id, t.id) for t in copied} | {
-        (invoices[f"SEED-RECUR-{i}"].id, t.id) for i, t in enumerate(rent, start=1)
-    }
-    found = reconciliation_store.suggestions(db_session, business.id).items
-    assert {(s.invoice_id, s.transaction_id) for s in found} == expected

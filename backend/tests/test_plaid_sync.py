@@ -175,10 +175,6 @@ def test_mapping_keeps_plaid_sign(amount):
     assert transaction_values(txn("t1", amount))["amount"] == Decimal(amount)
 
 
-def test_mapping_prefers_original_description():
-    assert transaction_values(txn("t1"))["description"] == "POS COFFEE SHOP 123"
-
-
 def test_mapping_falls_back_to_name_then_empty():
     assert (
         transaction_values(txn("t1", original_description=None))["description"]

@@ -64,3 +64,21 @@ def make_token(
     if alg == "HS256":  # the algorithm the API must refuse
         return jwt.encode(claims, "x" * 32, algorithm="HS256")
     return jwt.encode(claims, key, algorithm=alg, headers={"kid": "test"})
+
+
+def count_statements(session, call) -> int:
+    """How many SQL statements `call()` runs on `session`'s connection."""
+    from sqlalchemy import event
+
+    seen = []
+
+    def record(*args):
+        seen.append(args)
+
+    connection = session.connection()
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        call()
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+    return len(seen)

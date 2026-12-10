@@ -6,11 +6,10 @@ import uuid
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import select
 
 from autoledge.models import Invoice, InvoiceDirection, MatchStatus
 from tests.factories import (
-    add_member,
     make_business,
     make_counterparty,
     make_financial_account,
@@ -19,6 +18,7 @@ from tests.factories import (
     make_transaction,
     make_user,
 )
+from tests.support import count_statements
 
 MARKED_AT = dt.datetime(2026, 12, 1, tzinfo=dt.UTC)
 
@@ -199,16 +199,6 @@ def test_pages_join_up(client, url, auth, dataset):
     assert seen == everything
 
 
-def test_access(client, db_session, url, headers_for, business):
-    assert client.get(url).status_code == 401
-    stranger = make_user(db_session)
-    make_business(db_session, stranger)
-    assert client.get(url, headers=headers_for(stranger)).status_code == 404
-    member = make_user(db_session)
-    add_member(db_session, business, member)
-    assert client.get(url, headers=headers_for(member)).status_code == 200
-
-
 # --- reconciliation fields and filter ------------------------------------------
 
 
@@ -302,18 +292,7 @@ def test_a_constant_number_of_queries(client, db_session, url, auth, dataset, bu
     """A page costs the same queries with 1 row or many (auth included)."""
 
     def count(params):
-        statements = []
-
-        def record(*args):
-            statements.append(args)
-
-        connection = db_session.connection()
-        event.listen(connection, "before_cursor_execute", record)
-        try:
-            assert client.get(url, headers=auth, params=params).status_code == 200
-        finally:
-            event.remove(connection, "before_cursor_execute", record)
-        return len(statements)
+        return statements(client, db_session, url, auth, params)
 
     assert count({"reconciliation": "partial"}) == count({})
 
@@ -455,18 +434,11 @@ def tab_counts(client, url, auth, **params):
 
 def statements(client, db_session, target, auth, params) -> int:
     """SQL statements one request runs, auth included."""
-    seen = []
 
-    def record(*args):
-        seen.append(args)
-
-    connection = db_session.connection()
-    event.listen(connection, "before_cursor_execute", record)
-    try:
+    def call():
         assert client.get(target, headers=auth, params=params).status_code == 200
-    finally:
-        event.remove(connection, "before_cursor_execute", record)
-    return len(seen)
+
+    return count_statements(db_session, call)
 
 
 def test_counts_without_filters_match_the_summary(client, url, auth, business, dataset):
@@ -482,7 +454,6 @@ def test_counts_without_filters_match_the_summary(client, url, auth, business, d
 @pytest.mark.parametrize(
     "filters",
     [
-        "none",
         "dates",
         "search",
         "account",
@@ -494,7 +465,6 @@ def test_counts_without_filters_match_the_summary(client, url, auth, business, d
 def test_each_tab_count_is_its_list_length(client, url, auth, accounts, split, filters):
     chequing, visa = (str(a.id) for a in accounts)
     params = {
-        "none": {},
         "dates": {"from": "2026-11-02", "to": "2026-11-09"},
         "search": {"q": "split"},
         "account": {"account_id": visa},
@@ -554,13 +524,3 @@ def test_counts_run_one_query(client, db_session, url, auth, accounts, split):
         assert (
             statements(client, db_session, f"{url}/counts", auth, params) == one_query
         )
-
-
-def test_counts_access(client, db_session, url, headers_for, business):
-    assert client.get(f"{url}/counts").status_code == 401
-    stranger = make_user(db_session)
-    make_business(db_session, stranger)
-    assert client.get(f"{url}/counts", headers=headers_for(stranger)).status_code == 404
-    member = make_user(db_session)
-    add_member(db_session, business, member)
-    assert client.get(f"{url}/counts", headers=headers_for(member)).status_code == 200

@@ -78,12 +78,8 @@ def change(db_session, transaction, **values):
 @pytest.mark.parametrize(
     ("values", "reasons"),
     [
+        # A removed transaction must still be loaded; the rest are engine rules.
         ({"removed_at": REMOVED_AT}, ["transaction_removed"]),
-        ({"amount": Decimal("99.99")}, ["amount_changed"]),
-        ({"currency": "USD"}, ["currency_changed"]),
-        ({"currency": None}, ["currency_changed"]),
-        ({"amount": Decimal("-100.00")}, ["direction_changed"]),
-        ({"pending": True}, ["now_pending"]),
         (
             {"removed_at": REMOVED_AT, "currency": "USD", "pending": True},
             ["transaction_removed", "currency_changed", "now_pending"],
@@ -151,13 +147,6 @@ def test_only_this_business_confirmed_matches_newest_first(
     assert [i["match_id"] for i in data["items"]] == [str(newer.id), str(older.id)]
     assert all(i["reasons"] == ["amount_changed"] for i in data["items"])
     assert build_summary(db_session, business.id).needs_attention == data["total"] == 2
-
-
-def test_access(client, db_session, url, headers_for):
-    assert client.get(url).status_code == 401
-    stranger = make_user(db_session)
-    make_business(db_session, stranger)
-    assert client.get(url, headers=headers_for(stranger)).status_code == 404
 
 
 # --- the manual sync's notice ---------------------------------------------------

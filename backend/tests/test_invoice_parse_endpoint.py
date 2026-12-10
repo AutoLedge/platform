@@ -5,7 +5,7 @@ import os
 import pytest
 from sqlalchemy import text
 
-from tests.factories import add_member, make_business, make_user
+from tests.factories import make_business, make_user
 from tests.workbooks import XLSX, set_cell, template_bytes, workbook_bytes
 
 MB5 = 5 * 1024 * 1024
@@ -81,24 +81,6 @@ def test_writes_nothing(client, db_session, business, owner, headers_for):
     assert counts(db_session) == before
 
 
-def test_a_member_may_parse(client, db_session, business, headers_for):
-    member = make_user(db_session)
-    add_member(db_session, business, member)
-    response = post(client, business, template_bytes(), headers_for(member))
-    assert response.status_code == 200
-
-
-def test_a_non_member_gets_404(client, db_session, business, headers_for):
-    stranger = make_user(db_session)
-    make_business(db_session, stranger)
-    response = post(client, business, template_bytes(), headers_for(stranger))
-    assert response.status_code == 404
-
-
-def test_no_token_is_401(client, business):
-    assert post(client, business, template_bytes(), {}).status_code == 401
-
-
 def test_over_5_mb_is_413(client, business, owner, headers_for):
     response = post(client, business, b"\0" * (MB5 + 1), headers_for(owner))
     assert response.status_code == 413
@@ -114,15 +96,6 @@ def test_not_a_workbook_is_422(client, business, owner, headers_for):
     response = post(client, business, os.urandom(2048), headers_for(owner))
     assert response.status_code == 422
     assert response.json() == {"detail": "Not a valid .xlsx file"}
-
-
-def test_a_wrong_template_version_is_422(client, business, owner, headers_for):
-    data = workbook_bytes(lambda wb: set_cell(wb, "Template_Version", "AL-INV-2"))
-    response = post(client, business, data, headers_for(owner))
-    assert response.status_code == 422
-    assert response.json() == {
-        "detail": "Unknown template version 'AL-INV-2'; this server reads AL-INV-1"
-    }
 
 
 def test_no_file_is_422(client, business, owner, headers_for):

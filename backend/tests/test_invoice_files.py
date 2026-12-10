@@ -15,7 +15,6 @@ from autoledge.api.routes.invoices import display_name
 from autoledge.models import Invoice, InvoiceFile
 from autoledge.services.storage import StorageServiceError
 from tests.factories import (
-    add_member,
     make_business,
     make_counterparty,
     make_invoice,
@@ -159,21 +158,13 @@ def test_a_failing_database_step_deletes_the_new_object(
 
 # --- refusals ----------------------------------------------------------------
 
-REFUSED = {
-    "not a zip": lambda: b"not a workbook" * 100,
-    "macros": lambda: rezip(template_bytes(), add={"xl/vbaProject.bin": bytes(64)}),
-    "external links": lambda: rezip(
-        template_bytes(), add={"xl/externalLinks/externalLink1.xml": b"<a/>"}
-    ),
-    "zip bomb": lambda: rezip(
-        template_bytes(), add={"xl/media/padding.bin": bytes(30 * 2**20)}
-    ),
-}
 
-
-@pytest.mark.parametrize("case", REFUSED)
-def test_a_refused_workbook_is_422(client, db_session, url, auth, fake_storage, case):
-    assert upload(client, url, auth, REFUSED[case]()).status_code == 422
+def test_a_refused_workbook_is_422(client, db_session, url, auth, fake_storage):
+    """Every refusal is proven on the parser; this proves the route stores none."""
+    macros = rezip(template_bytes(), add={"xl/vbaProject.bin": bytes(64)})
+    response = upload(client, url, auth, macros)
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Macro-enabled workbooks aren't accepted"}
     assert fake_storage.objects == {} and stored(db_session) == []
 
 
@@ -194,17 +185,6 @@ def send(client, method, url, headers=None):
 @pytest.fixture
 def with_file(client, url, auth, fake_storage):
     assert upload(client, url, auth).status_code == 201
-
-
-@pytest.mark.parametrize("method", ["post", "get", "delete"])
-def test_access(client, db_session, business, url, headers_for, with_file, method):
-    assert send(client, method, url).status_code == 401
-    stranger = make_user(db_session)
-    make_business(db_session, stranger)
-    assert send(client, method, url, headers_for(stranger)).status_code == 404
-    member = make_user(db_session)
-    add_member(db_session, business, member)
-    assert send(client, method, url, headers_for(member)).status_code < 300
 
 
 @pytest.mark.parametrize("method", ["post", "get", "delete"])

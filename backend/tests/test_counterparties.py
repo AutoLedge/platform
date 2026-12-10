@@ -7,7 +7,7 @@ from sqlalchemy import event, func, select
 
 from autoledge.models import Counterparty, InvoiceDirection
 from autoledge.services.counterparties import get_or_create, normalize_name
-from tests.factories import add_member, make_business, make_invoice, make_user
+from tests.factories import make_business, make_invoice, make_user
 
 
 @pytest.mark.parametrize(
@@ -119,19 +119,6 @@ def test_another_business_counterparties_never_appear(
     )
 
 
-def test_a_member_may_list(client, db_session, business, headers_for):
-    member = make_user(db_session)
-    add_member(db_session, business, member)
-    assert len(names(client, business, headers_for(member))) == 3
-
-
-def test_access(client, db_session, business, headers_for):
-    url = f"/businesses/{business.id}/counterparties"
-    assert client.get(url).status_code == 401
-    stranger = make_user(db_session)
-    assert client.get(url, headers=headers_for(stranger)).status_code == 404
-
-
 @pytest.mark.parametrize(
     "params", [{"q": ""}, {"q": "x" * 101}, {"limit": 51}, {"direction": "both"}]
 )
@@ -234,15 +221,6 @@ def test_detail_of_another_business_or_unknown_id_is_404(
     for counterparty_id in (theirs.id, uuid.uuid4()):
         response = detail(client, business, counterparty_id, headers_for(owner))
         assert response.status_code == 404
-
-
-def test_detail_access(client, db_session, business, acme, headers_for):
-    member = make_user(db_session)
-    add_member(db_session, business, member)
-    assert detail(client, business, acme.id, headers_for(member)).status_code == 200
-    stranger = make_user(db_session)
-    assert detail(client, business, acme.id, headers_for(stranger)).status_code == 404
-    assert detail(client, business, acme.id, {}).status_code == 401
 
 
 def test_detail_bad_direction_is_422(client, business, owner, acme, headers_for):

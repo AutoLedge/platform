@@ -123,3 +123,54 @@ def test_owner_passes_owner_only(auth_client, db_session, headers_for):
         f"/businesses/{business.id}/n9/owner-only", headers=headers_for(owner)
     )
     assert response.status_code == 200
+
+
+# --- every route of the real app ----------------------------------------------
+
+PUBLIC = {"/", "/health", "/health/db"}
+OWNER_ONLY = {
+    ("PATCH", "/businesses/{business_id}"),
+    ("POST", "/businesses/{business_id}/plaid/link-token"),
+    ("POST", "/businesses/{business_id}/plaid/items"),
+    ("DELETE", "/businesses/{business_id}/plaid/items/{item_id}"),
+}
+
+
+def _operations():
+    from autoledge.main import app
+
+    for path, methods in app.openapi()["paths"].items():
+        for method in methods:
+            yield method.upper(), path
+
+
+@pytest.mark.parametrize(("method", "path"), sorted(_operations()))
+def test_every_route_is_protected(client, db_session, headers_for, method, path):
+    """No token: 401. A business route: 404 for a stranger, and open to any
+    member except on the owner-only routes (403). Other ids in the path are
+    random, so a member may still get the route's own 404."""
+    if path in PUBLIC:
+        return
+    owner, member, stranger = (make_user(db_session) for _ in range(3))
+    business = make_business(db_session, owner)
+    add_member(db_session, business, member)
+    make_business(db_session, stranger)
+    url = path.replace("{business_id}", str(business.id))
+    while "{" in url:
+        start, end = url.index("{"), url.index("}")
+        url = url[:start] + str(uuid.uuid4()) + url[end + 1 :]
+
+    assert client.request(method, url).status_code == 401
+    if not path.startswith("/businesses/{business_id}"):
+        return
+    response = client.request(method, url, headers=headers_for(stranger))
+    assert (response.status_code, response.json()) == (
+        404,
+        {"detail": "Business not found"},
+    )
+    response = client.request(method, url, headers=headers_for(member))
+    if (method, path) in OWNER_ONLY:
+        assert response.status_code == 403
+    else:
+        assert response.status_code not in (401, 403)
+        assert response.json() != {"detail": "Business not found"}

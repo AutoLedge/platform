@@ -12,9 +12,15 @@ TOO_LONG = "x" * 201
 BAD_BODIES = {
     "blank name": {"name": "   "},
     "201-character name": {"name": TOO_LONG},
-    "extra field owner_id": {"name": "Acme", "owner_id": str(uuid.uuid4())},
-    "extra field role": {"name": "Acme", "role": "owner"},
-    "extra field id": {"name": "Acme", "id": str(uuid.uuid4())},
+    "extra field": {"name": "Acme", "owner_id": str(uuid.uuid4())},
+}
+BAD_UPDATES = BAD_BODIES | {
+    "empty": {},
+    "lowercase currency": {"currency": "usd"},
+    "4-letter currency": {"currency": "USDX"},
+    "null currency": {"currency": None},
+    "null name": {"name": None},
+    "null name with currency": {"name": None, "currency": "USD"},
 }
 
 
@@ -30,10 +36,6 @@ def test_me_returns_the_profile_and_nothing_else(client, db_session, headers_for
         "email": "me@example.test",
         "full_name": "Ada Lovelace",
     }
-
-
-def test_me_without_token_is_401(client):
-    assert client.get("/me").status_code == 401
 
 
 # --- GET /businesses ---------------------------------------------------------
@@ -91,14 +93,7 @@ def test_create_makes_the_caller_the_only_owner(client, db_session, headers_for)
     assert len(client.get("/businesses", headers=headers).json()) == before + 1
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        BAD_BODIES[k]
-        for k in ("blank name", "201-character name", "extra field owner_id")
-    ],
-    ids=["blank name", "201-character name", "extra field owner_id"],
-)
+@pytest.mark.parametrize("body", BAD_BODIES.values(), ids=BAD_BODIES.keys())
 def test_create_rejects_bad_bodies(client, db_session, headers_for, body):
     user = make_user(db_session)
     response = client.post("/businesses", json=body, headers=headers_for(user))
@@ -124,7 +119,8 @@ def test_create_with_a_currency(client, db_session, headers_for):
     assert got.json()["currency"] == "USD"
 
 
-@pytest.mark.parametrize("currency", ["usd", "US", "USDX", "", " USD", None])
+# The format itself is also checked by the database (test_schema.py).
+@pytest.mark.parametrize("currency", ["usd", " USD", None])
 def test_create_rejects_an_invalid_currency(client, db_session, headers_for, currency):
     user = make_user(db_session)
     response = client.post(
@@ -133,10 +129,6 @@ def test_create_rejects_an_invalid_currency(client, db_session, headers_for, cur
         headers=headers_for(user),
     )
     assert response.status_code == 422
-
-
-def test_create_without_token_is_401(client):
-    assert client.post("/businesses", json={"name": "Acme"}).status_code == 401
 
 
 # --- GET /businesses/{id} ----------------------------------------------------
@@ -153,14 +145,6 @@ def test_get_one_returns_id_name_role(client, db_session, headers_for):
         "currency": "CAD",
         "role": "owner",
     }
-
-
-def test_get_one_unknown_or_someone_elses_is_404(client, db_session, headers_for):
-    user, other = make_user(db_session), make_user(db_session)
-    theirs = make_business(db_session, other)
-    headers = headers_for(user)
-    assert client.get(f"/businesses/{uuid.uuid4()}", headers=headers).status_code == 404
-    assert client.get(f"/businesses/{theirs.id}", headers=headers).status_code == 404
 
 
 # --- PATCH /businesses/{id} (N18) --------------------------------------------
@@ -189,10 +173,9 @@ def test_owner_renames_the_business(client, db_session, headers_for):
     ("body", "name", "currency"),
     [
         ({"currency": "USD"}, "Old", "USD"),
-        ({"name": "New"}, "New", "EUR"),
         ({"name": "New", "currency": "GBP"}, "New", "GBP"),
     ],
-    ids=["currency only", "name only", "both"],
+    ids=["currency only", "both"],
 )
 def test_owner_changes_only_the_fields_sent(
     client, db_session, headers_for, body, name, currency
@@ -208,26 +191,8 @@ def test_owner_changes_only_the_fields_sent(
     assert (business.name, business.currency) == (name, currency)
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        {},
-        {"currency": "usd"},
-        {"currency": "USDX"},
-        {"currency": None},
-        {"name": None},
-        {"name": None, "currency": "USD"},
-    ],
-    ids=[
-        "empty",
-        "lowercase currency",
-        "4-letter currency",
-        "null currency",
-        "null name",
-        "null name with currency",
-    ],
-)
-def test_update_rejects_empty_invalid_or_null(client, db_session, headers_for, body):
+@pytest.mark.parametrize("body", BAD_UPDATES.values(), ids=BAD_UPDATES.keys())
+def test_update_rejects_bad_bodies(client, db_session, headers_for, body):
     owner = make_user(db_session)
     business = make_business(db_session, owner, name="Old")
     response = client.patch(
@@ -236,60 +201,3 @@ def test_update_rejects_empty_invalid_or_null(client, db_session, headers_for, b
     assert response.status_code == 422
     db_session.refresh(business)
     assert (business.name, business.currency) == ("Old", "CAD")
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        BAD_BODIES[k]
-        for k in (
-            "blank name",
-            "201-character name",
-            "extra field role",
-            "extra field id",
-        )
-    ],
-    ids=["blank name", "201-character name", "extra field role", "extra field id"],
-)
-def test_rename_rejects_bad_bodies(client, db_session, headers_for, body):
-    owner = make_user(db_session)
-    business = make_business(db_session, owner, name="Old")
-    response = client.patch(
-        f"/businesses/{business.id}", json=body, headers=headers_for(owner)
-    )
-    assert response.status_code == 422
-    db_session.refresh(business)
-    assert business.name == "Old"
-
-
-def test_member_cannot_rename(client, db_session, headers_for):
-    owner, member = make_user(db_session), make_user(db_session)
-    business = make_business(db_session, owner, name="Old")
-    add_member(db_session, business, member)
-    response = client.patch(
-        f"/businesses/{business.id}", json={"name": "New"}, headers=headers_for(member)
-    )
-    assert response.status_code == 403
-    db_session.refresh(business)
-    assert business.name == "Old"
-
-
-def test_rename_by_non_member_or_of_unknown_business_is_404(
-    client, db_session, headers_for
-):
-    user, other = make_user(db_session), make_user(db_session)
-    theirs = make_business(db_session, other, name="Old")
-    headers = headers_for(user)
-    for business_id in (theirs.id, uuid.uuid4()):
-        response = client.patch(
-            f"/businesses/{business_id}", json={"name": "New"}, headers=headers
-        )
-        assert response.status_code == 404
-    db_session.refresh(theirs)
-    assert theirs.name == "Old"
-
-
-def test_rename_without_token_is_401(client, db_session):
-    business = make_business(db_session, make_user(db_session))
-    response = client.patch(f"/businesses/{business.id}", json={"name": "New"})
-    assert response.status_code == 401

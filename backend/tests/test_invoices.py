@@ -6,7 +6,7 @@ import uuid
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import event, func, select
+from sqlalchemy import func, select
 
 from autoledge.api.routes import invoices as invoice_routes
 from autoledge.models import (
@@ -17,7 +17,6 @@ from autoledge.models import (
     MatchStatus,
 )
 from tests.factories import (
-    add_member,
     make_business,
     make_counterparty,
     make_financial_account,
@@ -27,6 +26,7 @@ from tests.factories import (
     make_transaction,
     make_user,
 )
+from tests.support import count_statements
 
 DUPLICATE_MESSAGE = (
     "An invoice with this number already exists for this counterparty and direction"
@@ -86,33 +86,7 @@ def count(db_session, model) -> int:
     return db_session.scalar(select(func.count()).select_from(model))
 
 
-# --- access, for every endpoint ----------------------------------------------
-
-ENDPOINTS = [
-    ("post", "", body()),
-    ("get", "", None),
-    ("get", "/counts", None),
-    ("get", "/{id}", None),
-    ("patch", "/{id}", {"notes": "x"}),
-    ("delete", "/{id}", None),
-]
-
-
-@pytest.mark.parametrize(("method", "suffix", "json"), ENDPOINTS)
-def test_access(
-    client, db_session, business, url, invoice, headers_for, method, suffix, json
-):
-    target = url + suffix.format(id=invoice.id)
-    send = getattr(client, method)
-    kwargs = {"json": json} if json else {}
-
-    assert send(target, **kwargs).status_code == 401
-    stranger = make_user(db_session)
-    make_business(db_session, stranger)
-    assert send(target, headers=headers_for(stranger), **kwargs).status_code == 404
-    member = make_user(db_session)
-    add_member(db_session, business, member)
-    assert send(target, headers=headers_for(member), **kwargs).status_code < 300
+# --- another business's invoice ----------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -350,7 +324,6 @@ def test_counts_without_filters_match_the_summary(
 @pytest.mark.parametrize(
     "params",
     [
-        {},
         {"direction": "receivable"},
         {"counterparty": "bakery"},
         {"q": "inv"},
@@ -386,18 +359,10 @@ def test_counts_invalid_parameters(client, url, auth):
 
 def test_counts_run_one_query(client, db_session, url, auth, seeded):
     def statements(target, params):
-        seen = []
-
-        def record(*args):
-            seen.append(args)
-
-        connection = db_session.connection()
-        event.listen(connection, "before_cursor_execute", record)
-        try:
+        def call():
             assert client.get(target, params=params, headers=auth).status_code == 200
-        finally:
-            event.remove(connection, "before_cursor_execute", record)
-        return len(seen)
+
+        return count_statements(db_session, call)
 
     every_filter = {
         "direction": "payable",

@@ -19,6 +19,10 @@ APP_TABLES = {
     "plaid_items",
     "financial_accounts",
     "transactions",
+    "counterparties",
+    "invoices",
+    "invoice_files",
+    "reconciliation_matches",
 }
 
 
@@ -50,11 +54,6 @@ def test_every_public_table_has_rls_and_no_policies(db_session):
 
 
 # --- auth.users triggers -----------------------------------------------------
-
-
-def test_sign_up_trigger_creates_the_profile(db_session):
-    user = make_user(db_session, email="new@example.test", full_name="Grace Hopper")
-    assert (user.email, user.full_name) == ("new@example.test", "Grace Hopper")
 
 
 def test_email_change_is_copied_to_the_profile(db_session):
@@ -96,12 +95,6 @@ def test_only_one_owner_per_business(db_session):
         add_member(db_session, business, second, role=MembershipRole.OWNER)
 
 
-def test_member_alongside_the_owner_is_fine(db_session):
-    owner, member = make_user(db_session), make_user(db_session)
-    business = make_business(db_session, owner)
-    add_member(db_session, business, member)  # no error
-
-
 def test_unknown_role_is_rejected(db_session):
     owner, other = make_user(db_session), make_user(db_session)
     business = make_business(db_session, owner)
@@ -141,12 +134,6 @@ def _transaction(business, account):
         pending=False,
         description="COFFEE",
     )
-
-
-def test_transaction_in_its_accounts_business_is_fine(db_session):
-    business = make_business(db_session, make_user(db_session))
-    db_session.add(_transaction(business, _account(db_session, business)))
-    db_session.flush()  # no error
 
 
 def test_transaction_in_another_business_than_its_account_is_rejected(db_session):

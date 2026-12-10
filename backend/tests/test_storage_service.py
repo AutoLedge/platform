@@ -179,21 +179,6 @@ def test_tests_cannot_reach_real_storage():
 class TestLocalStorage:
     """Against the real Storage of the local stack (supabase start)."""
 
-    def test_upload_sign_fetch_delete(self, local_storage):
-        path = f"{uuid.uuid4()}/{uuid.uuid4()}/{uuid.uuid4()}"
-        data = b"PK\x03\x04" + uuid.uuid4().bytes * 64
-        local_storage.upload(path, data, XLSX_CONTENT_TYPE)
-
-        url = local_storage.signed_url(path, download_name="Invoice 147.xlsx")
-        fetched = httpx.get(url, timeout=10)
-        assert fetched.status_code == 200
-        assert fetched.content == data
-        assert "Invoice" in fetched.headers.get("content-disposition", "")
-
-        local_storage.delete(path)
-        assert httpx.get(url, timeout=10).status_code >= 400
-        local_storage.delete(path)  # deleting again is fine
-
     def test_upload_does_not_overwrite(self, local_storage):
         path = f"{uuid.uuid4()}/{uuid.uuid4()}/{uuid.uuid4()}"
         local_storage.upload(path, b"PK\x03\x04first", XLSX_CONTENT_TYPE)

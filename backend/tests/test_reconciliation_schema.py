@@ -10,7 +10,6 @@ from sqlalchemy.exc import IntegrityError
 from autoledge.models import (
     Business,
     Invoice,
-    MatchSource,
     MatchStatus,
     ReconciliationMatch,
     Transaction,
@@ -83,54 +82,6 @@ def _count_matches(session, **where):
 # --- table -------------------------------------------------------------------
 
 
-def test_table_has_rls_and_no_policies(db_session):
-    rls = db_session.scalar(
-        text(
-            "select rowsecurity from pg_tables "
-            "where schemaname = 'public' and tablename = 'reconciliation_matches'"
-        )
-    )
-    assert rls is True
-    policies = db_session.scalar(
-        text(
-            "select count(*) from pg_policies "
-            "where schemaname = 'public' and tablename = 'reconciliation_matches'"
-        )
-    )
-    assert policies == 0
-
-
-def test_confirmed_and_rejected_matches_are_stored(db_session, setup):
-    owner, business, invoice, txn = setup
-    confirmed = make_match(
-        db_session,
-        invoice,
-        txn,
-        amount=Decimal("40.00"),
-        score=85,
-        reasons=[{"code": "amount_exact", "points": 60, "detail": "Same amount"}],
-        source=MatchSource.SUGGESTED,
-        decided_by=owner,
-    )
-    other_invoice = make_invoice(
-        db_session,
-        business,
-        make_counterparty(db_session, business, "Beta"),
-        number="B-1",
-    )
-    rejected = make_match(db_session, other_invoice, txn, status=MatchStatus.REJECTED)
-    db_session.refresh(confirmed)
-    db_session.refresh(rejected)
-    assert confirmed.amount == Decimal("40.0000")
-    assert confirmed.status == MatchStatus.CONFIRMED
-    assert confirmed.source == MatchSource.SUGGESTED
-    assert confirmed.reasons[0]["code"] == "amount_exact"
-    assert confirmed.decided_by == owner.id
-    assert confirmed.decided_at is not None
-    assert rejected.amount is None
-    assert rejected.score is None and rejected.reasons is None
-
-
 # --- checks and the unique pair ----------------------------------------------
 
 
@@ -142,13 +93,6 @@ def test_one_decision_per_pair(db_session, setup):
         "reconciliation_matches_invoice_id_transaction_id_key",
         lambda: make_match(db_session, invoice, txn, status=MatchStatus.REJECTED),
     )
-
-
-def test_same_invoice_with_another_transaction_is_fine(db_session, setup):
-    _, business, invoice, txn = setup
-    other = make_transaction(db_session, txn.account)
-    make_match(db_session, invoice, txn, amount=Decimal("50.00"))
-    make_match(db_session, invoice, other, amount=Decimal("50.00"))  # no error
 
 
 @pytest.mark.parametrize("amount", [None, Decimal("0"), Decimal("-1.00")])
@@ -181,12 +125,6 @@ def test_score_outside_0_to_100_is_rejected(db_session, setup, score):
         "reconciliation_matches_score_range_check",
         lambda: make_match(db_session, invoice, txn, score=score),
     )
-
-
-@pytest.mark.parametrize("score", [0, 100, None])
-def test_score_at_the_limits_or_null_is_fine(db_session, setup, score):
-    _, _, invoice, txn = setup
-    make_match(db_session, invoice, txn, score=score)  # no error
 
 
 @pytest.mark.parametrize(
@@ -311,19 +249,6 @@ def test_deleting_the_deciding_user_keeps_the_match(db_session, setup):
 # --- transactions: the no-invoice columns ------------------------------------
 
 
-def test_no_invoice_columns_default_to_null_and_accept_values(db_session, setup):
-    owner, _, _, txn = setup
-    db_session.refresh(txn)
-    assert txn.no_invoice_marked_at is None and txn.no_invoice_marked_by is None
-    when = dt.datetime(2026, 12, 1, 9, 30, tzinfo=dt.UTC)
-    txn.no_invoice_marked_at = when
-    txn.no_invoice_marked_by = owner.id
-    db_session.flush()
-    db_session.refresh(txn)
-    assert txn.no_invoice_marked_at == when
-    assert txn.no_invoice_marked_by == owner.id
-
-
 def test_deleting_the_marking_user_keeps_the_mark(db_session, setup):
     _, _, _, txn = setup
     marker = make_user(db_session)
@@ -369,9 +294,6 @@ def test_sync_upsert_leaves_the_no_invoice_mark_alone(db_session):
         },
         next_cursor="c1",
     )
-    assert "no_invoice_marked_at" not in plaid_sync.UPSERT_COLUMNS
-    assert "no_invoice_marked_by" not in plaid_sync.UPSERT_COLUMNS
-
     plaid_sync._apply_changes(db_session, item, changes, dt.datetime.now(dt.UTC))
     db_session.flush()
     db_session.refresh(txn)

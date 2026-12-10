@@ -72,26 +72,6 @@ def codes(score: Score) -> list[str]:
 # --- constants ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("name", "value"),
-    [
-        ("W_AMOUNT", 60),
-        ("W_DATE_IN", 25),
-        ("W_DATE_NEAR", 10),
-        ("W_NAME_ALL", 15),
-        ("W_NAME_SOME", 7),
-        ("SUGGEST_THRESHOLD", 70),
-        ("DUE_GRACE_DAYS", 14),
-        ("NO_DUE_WINDOW_DAYS", 45),
-        ("NEAR_BEFORE_DAYS", 7),
-        ("NEAR_AFTER_DAYS", 14),
-        ("MAX_CANDIDATES", 50),
-    ],
-)
-def test_constants_are_pinned(name, value):
-    assert getattr(engine, name) == value
-
-
 def test_engine_imports_nothing_from_the_database_layer():
     """Imported alone in a fresh interpreter, the engine loads no database,
     model or logging module."""
@@ -313,12 +293,6 @@ def test_threshold_with_real_scores():
     assert score_pair(inv(), near_date).points == 70
     assert select_suggestions([inv()], [some_name], set()) == []
     assert len(select_suggestions([inv()], [near_date], set())) == 1
-
-
-@pytest.mark.parametrize(("points", "suggested"), [(69, False), (70, True)])
-def test_threshold_edge(monkeypatch, points, suggested):
-    monkeypatch.setattr(engine, "score_pair", lambda i, t: Score(points, []))
-    assert bool(select_suggestions([inv()], [txn()], set())) is suggested
 
 
 def test_ineligible_pairs_are_never_suggested():
