@@ -1,7 +1,7 @@
 import type { ComponentType } from "react";
 import { createBrowserRouter } from "react-router";
 import { requireAuth, requireGuest } from "./lib/auth";
-import ErrorPage from "@/routes/error-page";
+import ErrorPage, { PageErrorBoundary } from "@/routes/error-page";
 import Login, { loginAction } from "@/routes/auth/login";
 import Signup, { signupAction } from "@/routes/auth/signup";
 import { logoutAction } from "@/routes/auth/logout";
@@ -73,7 +73,8 @@ export const router = createBrowserRouter([
           // Every business page carries its business in the URL. No top-level aliases.
           {
             path: "b/:businessId",
-            loader: businessLoader, // 404 → ErrorPage "Not found"
+            loader: businessLoader, // 404 → "Not found" inside the shell
+            ErrorBoundary: PageErrorBoundary,
             children: [
               { index: true, lazy: lazyComponent(pageModules.overview), loader: overviewLoader, handle: { title: "Overview" } satisfies RouteHandle },
               { path: "reconciliation", lazy: lazyComponent(pageModules.reconciliation), loader: reconciliationLoader, action: reconciliationRouteAction, handle: { title: "Reconciliation" } satisfies RouteHandle },
