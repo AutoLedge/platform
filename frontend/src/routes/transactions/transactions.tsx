@@ -18,6 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { Schemas } from "@/lib/api";
 import { formatAccount, formatMoney, formatShortDate, parseLocalDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useBusinessCurrency } from "@/queries/businesses";
 import { transactionsQuery, type TransactionFilters } from "@/queries/transactions";
@@ -95,22 +96,33 @@ export default function Transactions() {
 const COLUMN_COUNT = 8;
 
 /**
- * Date · Vendor · Account · Category · Status · Invoices · Amount · Actions. Tablet (rail) hides
- * Account and Category and narrows the rest, so Vendor keeps room. Phones get a list.
+ * Date · Vendor · Account · Category · Status · Invoices · Amount · Actions. Below 1536 Account is
+ * hidden and below 1280 Category too (it moves under the vendor); below 1280 the rest
+ * narrows the rest, so Vendor keeps room. Phones get a list.
  */
 function TransactionTableFrame({ children }: { children: ReactNode }) {
   return (
     <Table className="min-w-[960px] table-fixed md:min-w-0">
+      <colgroup>
+        <col className="w-[112px] md:max-xl:w-[88px]" />
+        <col />
+        <col className="w-[170px] md:max-2xl:hidden" />
+        <col className="w-[180px] md:max-xl:hidden" />
+        <col className="w-[160px] md:max-xl:w-[136px]" />
+        <col className="w-[150px] md:max-xl:w-[112px]" />
+        <col className="w-[130px] md:max-xl:w-[112px]" />
+        <col className="w-[48px]" />
+      </colgroup>
       <TableHeader>
         <TableRow className="hover:bg-transparent">
-          <TableHead className="w-[112px] md:max-lg:w-[96px]">Date</TableHead>
+          <TableHead>Date</TableHead>
           <TableHead>Vendor</TableHead>
-          <TableHead className="w-[170px] md:max-lg:hidden">Account</TableHead>
-          <TableHead className="w-[180px] md:max-lg:hidden">Category</TableHead>
-          <TableHead className="w-[160px] md:max-lg:w-[140px]">Status</TableHead>
-          <TableHead className="w-[150px] md:max-lg:w-[120px]">Invoices</TableHead>
-          <TableHead className="w-[130px] text-right md:max-lg:w-[120px]">Amount</TableHead>
-          <TableHead className="w-[48px]">
+          <TableHead className="md:max-2xl:hidden">Account</TableHead>
+          <TableHead className="md:max-xl:hidden">Category</TableHead>
+          <TableHead>Status</TableHead>
+          <TableHead>Invoices</TableHead>
+          <TableHead className="text-right">Amount</TableHead>
+          <TableHead>
             <span className="sr-only">Actions</span>
           </TableHead>
         </TableRow>
@@ -169,10 +181,10 @@ function DesktopTableSkeleton() {
                   <Skeleton className="h-3 w-2/5" />
                 </span>
               </TableCell>
-              <TableCell className="md:max-lg:hidden">
+              <TableCell className="md:max-2xl:hidden">
                 <Skeleton className="h-3.5 w-28" />
               </TableCell>
-              <TableCell className="md:max-lg:hidden">
+              <TableCell className="md:max-xl:hidden">
                 <Skeleton className="h-3.5 w-32" />
               </TableCell>
               <TableCell>
@@ -445,10 +457,14 @@ function TransactionListItem({
   );
 }
 
+/** Spans the columns on screen: a span over hidden ones would add empty columns that take room. */
 function GroupHeader({ children }: { children: string }) {
+  const showsCategory = useMediaQuery("(min-width: 1280px)");
+  const showsAccount = useMediaQuery("(min-width: 1536px)");
+  const columns = COLUMN_COUNT - (showsCategory ? 0 : 1) - (showsAccount ? 0 : 1);
   return (
     <TableRow className="hover:bg-background">
-      <TableCell colSpan={COLUMN_COUNT} className="h-auto bg-background py-1.5 text-xs/4 font-medium text-muted-foreground uppercase">
+      <TableCell colSpan={columns} className="h-auto bg-background py-1.5 text-xs/4 font-medium text-muted-foreground uppercase">
         {children}
       </TableCell>
     </TableRow>
@@ -475,12 +491,12 @@ function TransactionRow({
           <span className="block truncate text-xs text-muted-foreground">{transaction.description}</span>
         )}
         {/* Tablet: the Category column is hidden, so the category moves under the vendor. */}
-        <span className="hidden truncate text-xs text-muted-foreground md:max-lg:block">{category}</span>
+        <span className="hidden truncate text-xs text-muted-foreground md:max-xl:block">{category}</span>
       </TableCell>
-      <TableCell className="md:max-lg:hidden">
+      <TableCell className="md:max-2xl:hidden">
         <span className="block truncate">{formatAccount(transaction.account_name, transaction.account_mask)}</span>
       </TableCell>
-      <TableCell className="md:max-lg:hidden">
+      <TableCell className="md:max-xl:hidden">
         <span className="block truncate">{category}</span>
       </TableCell>
       <TableCell>
