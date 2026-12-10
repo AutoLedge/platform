@@ -770,6 +770,16 @@ export interface components {
             /** Unmatched Money In */
             unmatched_money_in: string;
         };
+        /** DailyForecastPoint */
+        DailyForecastPoint: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Projected Cash Position */
+            projected_cash_position: string;
+        };
         /**
          * ExistingMatch
          * @description The decision already stored for the pair.
@@ -806,6 +816,10 @@ export interface components {
             projected_cash_position: string;
             /** Currency */
             currency: string;
+            /** Daily Projections */
+            daily_projections: components["schemas"]["DailyForecastPoint"][];
+            /** Method */
+            method: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
