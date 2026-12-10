@@ -1,7 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { Form, useActionData, useNavigate, useNavigation, useParams, useSubmit } from 'react-router'
 import { useSuspenseQuery } from '@tanstack/react-query'
-import { OnboardingAside, OnboardingPage } from '@/components/Onboarding'
+import { ArrowRightIcon } from 'lucide-react'
+import { FormField } from '@/components/invoices/form-field'
+import { fieldControlClass, selectClass } from '@/components/invoices/form-styles'
+import { OnboardingActions, OnboardingAside, OnboardingCard, OnboardingPage } from '@/components/Onboarding'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
 import { DEFAULT_BUSINESS_CURRENCY, currencyLabel, currencyOptions } from '@/lib/currencies'
 import { businessQuery } from '@/queries/businesses'
 import {
@@ -10,7 +16,6 @@ import {
   type updateBusinessAction,
 } from '@/routes/onboarding/onboarding-loaders'
 
-// Figma: AutoLedge / Business onboarding (62:16).
 // Two modes, decided by the route: `/onboarding/business` creates the business (POST);
 // `/b/:businessId/onboarding/business` updates an existing one's name and currency (PATCH, only
 // what changed). The currency is display and defaults only: changing it converts nothing.
@@ -108,55 +113,47 @@ function BusinessForm({
         />
       }
     >
-      {/* replace (create mode): after the business exists, Back must not return to a form that creates another. */}
-      <Form method="post" replace={isCreate} className="onboarding-card onboarding-form" onSubmit={onContinue} noValidate>
-        <h2>What’s your business called?</h2>
-        <p className="onboarding-card-intro">Start with a name for your business workspace.</p>
-        <hr className="onboarding-divider" />
-        <div className="onboarding-field">
-          <label className="onboarding-label" htmlFor="business-name">Business name</label>
-          <input
-            id="business-name"
-            name="name"
-            className="onboarding-input"
-            placeholder="Enter your business name"
-            autoComplete="organization"
-            required
-            maxLength={MAX_BUSINESS_NAME}
-            value={name}
-            onChange={(event) => { setName(event.target.value); setError(null); setDismissed(actionData) }}
-            aria-invalid={shownError ? true : undefined}
-            aria-describedby={shownError ? 'business-name-error business-name-hint' : 'business-name-hint'}
-          />
-          {shownError && <p className="onboarding-error" id="business-name-error" role="alert">{shownError}</p>}
-        </div>
-        <p className="onboarding-hint" id="business-name-hint">This is the name your team sees across AutoLedge.</p>
-        <div className="onboarding-field">
-          <label className="onboarding-label" htmlFor="business-currency">Currency</label>
-          <select
-            id="business-currency"
-            name="currency"
-            className="onboarding-input"
-            value={currency}
-            onChange={(event) => setCurrency(event.target.value)}
-            aria-describedby="business-currency-hint"
-          >
-            {currencyOptions(initialCurrency).map((code) => (
-              <option key={code} value={code}>{currencyLabel(code)}</option>
-            ))}
-          </select>
-        </div>
-        <p className="onboarding-hint" id="business-currency-hint">
-          Amounts are shown in this currency. Changing it later doesn’t convert anything.
-        </p>
-        <hr className="onboarding-divider" />
-        <div className="onboarding-actions">
-          <button className="onboarding-button is-text" type="button" onClick={onSaveAndExit} disabled={isSubmitting}>Save and exit</button>
-          <button className="onboarding-button is-primary onboarding-actions-end" type="submit" disabled={isSubmitting}>
-            {isSubmitting ? (isCreate ? 'Setting up…' : 'Saving…') : 'Continue →'}
-          </button>
-        </div>
-      </Form>
+      <OnboardingCard title="What’s your business called?" intro="Start with a name for your business workspace.">
+        {/* replace (create mode): after the business exists, Back must not return to a form that creates another. */}
+        <Form method="post" replace={isCreate} className="flex flex-col gap-5" onSubmit={onContinue} noValidate>
+          <FormField id="business-name" label="Business name" error={shownError} helper="This is the name your team sees across AutoLedge.">
+            {(control) => (
+              <Input
+                {...control}
+                name="name"
+                className={fieldControlClass}
+                placeholder="Enter your business name"
+                autoComplete="organization"
+                required
+                maxLength={MAX_BUSINESS_NAME}
+                value={name}
+                onChange={(event) => { setName(event.target.value); setError(null); setDismissed(actionData) }}
+              />
+            )}
+          </FormField>
+          <FormField id="business-currency" label="Currency" helper="Amounts are shown in this currency. Changing it later doesn’t convert anything.">
+            {(control) => (
+              <select
+                {...control}
+                name="currency"
+                className={cn(selectClass, 'sm:max-w-[280px]')}
+                value={currency}
+                onChange={(event) => setCurrency(event.target.value)}
+              >
+                {currencyOptions(initialCurrency).map((code) => (
+                  <option key={code} value={code}>{currencyLabel(code)}</option>
+                ))}
+              </select>
+            )}
+          </FormField>
+          <OnboardingActions>
+            <Button variant="ghost" size="lg" type="button" onClick={onSaveAndExit} disabled={isSubmitting}>Save and exit</Button>
+            <Button size="lg" className="min-w-36" type="submit" disabled={isSubmitting}>
+              {isSubmitting ? (isCreate ? 'Setting up…' : 'Saving…') : <>Continue <ArrowRightIcon data-icon="inline-end" aria-hidden="true" /></>}
+            </Button>
+          </OnboardingActions>
+        </Form>
+      </OnboardingCard>
     </OnboardingPage>
   )
 }
