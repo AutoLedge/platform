@@ -13,6 +13,7 @@ from autoledge.models.invoice import (
 from autoledge.models.plaid import PlaidEnvironment, PlaidItem
 from autoledge.models.transaction import Transaction
 from autoledge.models.user import User
+from autoledge.models.alert import Alert
 
 __all__ = [
     "Business",
@@ -29,4 +30,5 @@ __all__ = [
     "ReconciliationStatus",
     "Transaction",
     "User",
+    "Alert",
 ]

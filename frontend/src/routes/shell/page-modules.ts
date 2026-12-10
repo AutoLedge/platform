@@ -11,6 +11,8 @@ export const pageModules = {
   transactions: () => import("@/routes/transactions/transactions"),
   invoices: () => import("@/routes/invoices/invoices"),
   connections: () => import("@/routes/connections/connections"),
+  alerts: () => import("@/routes/alerts/alerts"),
+  scenarios: () => import("@/routes/scenarios/scenarios"),
   settings: () => import("@/routes/settings/settings"),
 };
 

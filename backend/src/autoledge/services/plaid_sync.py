@@ -22,9 +22,11 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from autoledge.models import FinancialAccount, PlaidItem, Transaction
+from autoledge.models import FinancialAccount, PlaidItem, Transaction, Alert
+from autoledge.services import create_alerts as alert_service
 from autoledge.services import plaid as plaid_service
 from autoledge.services.plaid import PlaidServiceError, SyncPage
+
 
 logger = logging.getLogger(__name__)
 
@@ -206,6 +208,17 @@ def _apply_accounts(
     }
     for plaid_account_id, data in changes.accounts.items():
         account = accounts.get(plaid_account_id)
+
+        # If previous version of account existed, get the old account state
+        previous_account_state = None
+        if account is not None:
+            previous_account_state = alert_service.Previous_Account_Details(
+                    currency = account.currency,
+                    current_balance = account.current_balance,
+                    inactive_since = account.inactive_since)
+
+        # 
+
         if account is None:
             account = FinancialAccount(
                 business_id=item.business_id,  # from the item, never Plaid
@@ -225,6 +238,16 @@ def _apply_accounts(
         account.balance_as_of = now
         account.plaid_item_id = item.id
         account.inactive_since = None
+
+        # For each account, check if alerts need to be sent
+        alerts = alert_service.detect_account_alerts(previous_account_state, account)
+
+        # Store alerts
+        for alert in alerts:
+            db.add(alert)
+
+        #
+
     db.flush()  # assigns ids to new accounts
     return accounts
 

@@ -9,6 +9,7 @@ from autoledge.api.routes import (
     me,
     plaid,
     transactions,
+    alerts
 )
 from autoledge.core.config import settings
 
@@ -35,3 +36,4 @@ app.include_router(plaid.router)
 app.include_router(accounts.router)
 app.include_router(transactions.router)
 app.include_router(forecast.router)
+app.include_router(alerts.router)

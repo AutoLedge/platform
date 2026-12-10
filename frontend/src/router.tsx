@@ -74,6 +74,8 @@ export const router = createBrowserRouter([
               { path: "transactions", lazy: lazyComponent(pageModules.transactions), loader: transactionsLoader, handle: { title: "Transactions" } satisfies RouteHandle },
               { path: "invoices", lazy: lazyComponent(pageModules.invoices), handle: { title: "Invoices" } satisfies RouteHandle },
               { path: "connections", lazy: lazyComponent(pageModules.connections), loader: connectionsLoader, action: plaidRouteAction, handle: { title: "Connections" } satisfies RouteHandle },
+              { path: "alerts", lazy: lazyComponent(pageModules.alerts), handle: { title: "Alerts" } satisfies RouteHandle },
+              { path: "scenarios", lazy: lazyComponent(pageModules.alerts), handle: { title: "Scenarios" } satisfies RouteHandle },
               { path: "settings", lazy: lazyComponent(pageModules.settings), handle: { title: "Settings" } satisfies RouteHandle },
 
               // Onboarding for an existing business: owners only (others go to the dashboard).

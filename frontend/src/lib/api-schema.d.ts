@@ -267,6 +267,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/businesses/{business_id}/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Alerts
+         * @description List alerts for the business sorted by newest
+         */
+        get: operations["list_alerts_businesses__business_id__alerts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/alerts/{alert_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Alert
+         * @description Remove alert from the system
+         */
+        delete: operations["delete_alert_businesses__business_id__alerts__alert_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Mark As Read Alert
+         * @description Mark an alert as being read
+         */
+        patch: operations["mark_as_read_alert_businesses__business_id__alerts__alert_id__patch"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -297,6 +341,54 @@ export interface components {
             connected: boolean;
             /** Inactive Since */
             inactive_since: string | null;
+        };
+        /**
+         * AlertCategory
+         * @description Different possible alert types.
+         * @enum {string}
+         */
+        AlertCategory: "low_acc_balance" | "new_vendor" | "high_purchase" | "acc_act_status" | "new_acc_created" | "acc_curr_change";
+        /**
+         * AlertResponse
+         * @description Alert responses
+         */
+        AlertResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Business Id
+             * Format: uuid
+             */
+            business_id: string;
+            /** Account Id */
+            account_id: string | null;
+            alert_cat: components["schemas"]["AlertCategory"];
+            /** Alert Title */
+            alert_title: string;
+            /** Alert Message */
+            alert_message: string;
+            /** Is Read */
+            is_read: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * AlertsListResponse
+         * @description List of alerts
+         */
+        AlertsListResponse: {
+            /** Alerts */
+            alerts: components["schemas"]["AlertResponse"][];
+            /** Total */
+            total: number;
+            /** Limit */
+            limit: number;
         };
         /**
          * BusinessCreate
@@ -999,6 +1091,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ForecastErrorResponse"];
+                };
+            };
+        };
+    };
+    list_alerts_businesses__business_id__alerts_get: {
+        parameters: {
+            query?: {
+                is_read?: boolean | null;
+                alert_cat?: components["schemas"]["AlertCategory"] | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertsListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_alert_businesses__business_id__alerts__alert_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alert_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_as_read_alert_businesses__business_id__alerts__alert_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alert_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
