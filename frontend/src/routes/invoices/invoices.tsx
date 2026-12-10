@@ -30,8 +30,10 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import type { Schemas } from "@/lib/api";
 import { formatRange } from "@/lib/date-ranges";
 import { formatInvoiceMoney, formatShortDate, parseLocalDate } from "@/lib/format";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useBusinessCurrency } from "@/queries/businesses";
 import { invoicesQuery, type InvoiceFilters } from "@/queries/invoices";
 import { reconciliationSummaryQuery } from "@/queries/reconciliation";
@@ -119,7 +121,7 @@ function InvoiceCard({ businessId, status, tabCounts, filtered, children }: Card
 // ── Table ──
 
 // SPEC-N23 §2: Invoice 150 · Counterparty · Direction 120 · Issued 90 · Due 190 · Total 110 ·
-// Status 220 · File 44 · Actions 48. Below 1060 the card scrolls sideways.
+// Status 220 · File 44 · Actions 48. Below 1060 the card scrolls sideways; phones get a list.
 function InvoiceTableFrame({ children }: { children: ReactNode }) {
   return (
     <Table className="min-w-[1060px] table-fixed">
@@ -148,7 +150,73 @@ function InvoiceTableFrame({ children }: { children: ReactNode }) {
   );
 }
 
+/** A phone row: number, direction and total, then counterparty, dates and status. */
+function InvoiceListContent({ invoice, businessCurrency }: { invoice: Schemas["InvoiceResponse"]; businessCurrency: string }) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex min-w-0 items-center gap-2">
+          <InvoiceNumberLink invoice={invoice} />
+          <span className="text-xs">
+            <DirectionCell direction={invoice.direction} />
+          </span>
+        </span>
+        <span className="shrink-0 text-[13px] font-medium tabular-nums">
+          {formatInvoiceMoney(invoice.total, invoice.currency, businessCurrency)}
+        </span>
+      </div>
+      <span className="truncate text-[13px] font-medium text-foreground">{invoice.counterparty_name}</span>
+      <p className="flex flex-wrap items-center gap-x-1.5 text-xs/4 text-muted-foreground">
+        <span>Issued {formatShortDate(parseLocalDate(invoice.issue_date))}</span>
+        {invoice.due_date && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1">
+              Due <DueCell due={invoice.due_date} overdue={invoice.overdue} />
+            </span>
+          </>
+        )}
+      </p>
+      <div className="flex items-center justify-between gap-3">
+        <StatusCell invoice={invoice} />
+        {invoice.has_file && (
+          <span className="-my-1.5">
+            <FileCell invoice={invoice} />
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function TableSkeleton() {
+  return useIsMobile() ? <ListSkeleton /> : <DesktopTableSkeleton />;
+}
+
+function ListSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading invoices">
+      <ul className="divide-y divide-border">
+        {["w-1/2", "w-2/3", "w-3/5", "w-3/4", "w-1/2", "w-2/3"].map((width, i) => (
+          <li key={i} className="flex flex-col gap-2 px-4 py-3">
+            <span className="flex items-center justify-between gap-4">
+              <Skeleton className="h-4 w-24" />
+              <Skeleton className="h-3.5 w-16" />
+            </span>
+            <Skeleton className={`h-3.5 ${width}`} />
+            <Skeleton className="h-3 w-2/5" />
+            <Skeleton className="h-4 w-20" />
+          </li>
+        ))}
+      </ul>
+      <div className="flex min-h-[53px] items-center border-t border-border px-4">
+        <Skeleton className="h-3.5 w-40" />
+      </div>
+    </div>
+  );
+}
+
+function DesktopTableSkeleton() {
   const widths = ["w-3/4", "w-1/2", "w-2/3", "w-3/5", "w-4/5", "w-1/2", "w-2/3", "w-3/4"];
   return (
     <div aria-busy="true" aria-label="Loading invoices">
@@ -202,49 +270,60 @@ function InvoiceTable({
   );
   const rows = data.pages.flatMap((page) => page.items);
   const businessCurrency = useBusinessCurrency(businessId);
+  const isMobile = useIsMobile();
 
   return (
     <InvoiceCard {...card}>
       {rows.length === 0 ? (
         <NoInvoices businessId={businessId} filters={filters} />
       ) : (
-        <InvoiceTableFrame>
-          {rows.map((invoice) => (
-            <InvoiceRow key={invoice.id} invoice={invoice}>
-              <TableCell>
-                <InvoiceNumberLink invoice={invoice} />
-              </TableCell>
-              <TableCell>
-                <span className="block truncate font-medium" title={invoice.counterparty_name}>
-                  {invoice.counterparty_name}
-                </span>
-              </TableCell>
-              <TableCell>
-                <DirectionCell direction={invoice.direction} />
-              </TableCell>
-              <TableCell className="text-muted-foreground">
-                {formatShortDate(parseLocalDate(invoice.issue_date))}
-              </TableCell>
-              <TableCell>
-                <DueCell due={invoice.due_date} overdue={invoice.overdue} />
-              </TableCell>
-              <TableCell className="text-right font-medium tabular-nums">
-                {formatInvoiceMoney(invoice.total, invoice.currency, businessCurrency)}
-              </TableCell>
-              <TableCell>
-                <StatusCell invoice={invoice} />
-              </TableCell>
-              <TableCell className="px-1 py-0">
-                <FileCell invoice={invoice} />
-              </TableCell>
-            </InvoiceRow>
-          ))}
-        </InvoiceTableFrame>
+        isMobile ? (
+          <ul className="divide-y divide-border">
+            {rows.map((invoice) => (
+              <InvoiceRow key={invoice.id} invoice={invoice} layout="list">
+                <InvoiceListContent invoice={invoice} businessCurrency={businessCurrency} />
+              </InvoiceRow>
+            ))}
+          </ul>
+        ) : (
+          <InvoiceTableFrame>
+            {rows.map((invoice) => (
+              <InvoiceRow key={invoice.id} invoice={invoice}>
+                <TableCell>
+                  <InvoiceNumberLink invoice={invoice} />
+                </TableCell>
+                <TableCell>
+                  <span className="block truncate font-medium" title={invoice.counterparty_name}>
+                    {invoice.counterparty_name}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <DirectionCell direction={invoice.direction} />
+                </TableCell>
+                <TableCell className="text-muted-foreground">
+                  {formatShortDate(parseLocalDate(invoice.issue_date))}
+                </TableCell>
+                <TableCell>
+                  <DueCell due={invoice.due_date} overdue={invoice.overdue} />
+                </TableCell>
+                <TableCell className="text-right font-medium tabular-nums">
+                  {formatInvoiceMoney(invoice.total, invoice.currency, businessCurrency)}
+                </TableCell>
+                <TableCell>
+                  <StatusCell invoice={invoice} />
+                </TableCell>
+                <TableCell className="px-1 py-0">
+                  <FileCell invoice={invoice} />
+                </TableCell>
+              </InvoiceRow>
+            ))}
+          </InvoiceTableFrame>
+        )
       )}
 
       {rows.length > 0 && (
         // Same height with or without "Load more" (and as the skeleton footer): no shift.
-        <div className="flex min-h-[53px] items-center justify-between gap-4 border-t border-border px-4 py-2.5">
+        <div className="flex min-h-[53px] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border px-4 py-2.5">
           <p className="text-[13px] text-muted-foreground">
             Showing {rows.length} {rows.length === 1 ? "invoice" : "invoices"}
           </p>

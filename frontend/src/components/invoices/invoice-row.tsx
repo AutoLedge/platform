@@ -63,8 +63,19 @@ async function attachFromRow(businessId: string, invoice: Invoice, file: File) {
   }
 }
 
-/** `children` are the row's cells; the menu's cell comes last. */
-export function InvoiceRow({ invoice, children }: { invoice: Invoice; children: ReactNode }) {
+/**
+ * `children` are the row's cells; the menu's cell comes last. `list` renders the phone layout:
+ * an `<li>` whose children are the card's content, with the menu on the right.
+ */
+export function InvoiceRow({
+  invoice,
+  layout = "table",
+  children,
+}: {
+  invoice: Invoice;
+  layout?: "table" | "list";
+  children: ReactNode;
+}) {
   const navigate = useNavigate();
   const { search } = useLocation();
   const businessId = useParams().businessId!;
@@ -142,9 +153,12 @@ export function InvoiceRow({ invoice, children }: { invoice: Invoice; children: 
     <>
       <ContextMenu>
         {/* Text in the row stays selectable; the trigger turns selection off by default. */}
-        <ContextMenuTrigger render={<TableRow />} className="select-auto">
+        <ContextMenuTrigger
+          render={layout === "list" ? <li /> : <TableRow />}
+          className={layout === "list" ? "flex items-start gap-1 py-3 pr-2 pl-4 select-auto" : "select-auto"}
+        >
           {children}
-          <TableCell className="py-0 pr-2 pl-0">
+          <MenuCell layout={layout}>
             <input
               ref={picker}
               type="file"
@@ -175,7 +189,7 @@ export function InvoiceRow({ invoice, children }: { invoice: Invoice; children: 
                 {items}
               </DropdownMenuContent>
             </DropdownMenu>
-          </TableCell>
+          </MenuCell>
         </ContextMenuTrigger>
         <ContextMenuContent className="w-52">{items}</ContextMenuContent>
       </ContextMenu>
@@ -198,5 +212,13 @@ export function InvoiceRow({ invoice, children }: { invoice: Invoice; children: 
         />
       )}
     </>
+  );
+}
+
+function MenuCell({ layout, children }: { layout: "table" | "list"; children: ReactNode }) {
+  return layout === "list" ? (
+    <div className="shrink-0">{children}</div>
+  ) : (
+    <TableCell className="py-0 pr-2 pl-0">{children}</TableCell>
   );
 }
