@@ -15,7 +15,12 @@ from autoledge.services.forecast import (
     BaselineForecastGenerator,
     CashFlowForecastService,
 )
-from tests.factories import make_business, make_user
+from tests.factories import (
+    make_business,
+    make_financial_account,
+    make_transaction,
+    make_user,
+)
 
 
 def _make_forecastable_business(db_session, *, transactions=((90, 1),)):
@@ -145,3 +150,173 @@ def test_quiet_history_is_padded_to_90_days(db_session):
     data = CashFlowForecastService(db_session).prepare_data(business.id)
 
     assert len(data.daily_inflow) == 90
+
+
+def _count_baselines(db_session, business_id):
+    return len(
+        db_session.scalars(
+            select(BaselineForecast).where(BaselineForecast.business_id == business_id)
+        ).all()
+    )
+
+
+def _cash_account(db_session, business):
+    return db_session.scalars(
+        select(FinancialAccount).where(FinancialAccount.business_id == business.id)
+    ).one()
+
+
+def _plaid_item(db_session, business):
+    return db_session.scalars(
+        select(PlaidItem).where(PlaidItem.business_id == business.id)
+    ).one()
+
+
+def test_get_forecast_rejects_an_unsupported_period(client, db_session, headers_for):
+    user, business, _ = _make_forecastable_business(db_session)
+    db_session.commit()
+
+    response = client.get(
+        f"/businesses/{business.id}/forecast?period=45", headers=headers_for(user)
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "FORECAST_PERIOD_UNSUPPORTED"
+    assert _count_baselines(db_session, business.id) == 0
+
+
+def test_get_forecast_hides_another_users_business(client, db_session, headers_for):
+    _, business, _ = _make_forecastable_business(db_session)
+    outsider = make_user(db_session)
+    make_business(db_session, outsider, name="Outsider Co")
+    db_session.commit()
+
+    response = client.get(
+        f"/businesses/{business.id}/forecast?period=30", headers=headers_for(outsider)
+    )
+
+    assert response.status_code == 404, response.text
+    assert _count_baselines(db_session, business.id) == 0
+
+
+def _history_incomplete(db_session, business, now):
+    _plaid_item(db_session, business).history_complete = False
+
+
+def _needs_attention(db_session, business, now):
+    _plaid_item(db_session, business).needs_update_reason = "ITEM_LOGIN_REQUIRED"
+
+
+def _sync_stale(db_session, business, now):
+    _plaid_item(db_session, business).last_synced_at = now - dt.timedelta(hours=49)
+
+
+def _account_without_item(db_session, business, now):
+    make_financial_account(
+        db_session, business, current_balance=Decimal("50.00"), balance_as_of=now
+    )
+
+
+def _balance_stale(db_session, business, now):
+    _cash_account(db_session, business).balance_as_of = now - dt.timedelta(hours=49)
+
+
+def _balance_missing(db_session, business, now):
+    _cash_account(db_session, business).current_balance = None
+
+
+def _mixed_currencies(db_session, business, now):
+    make_financial_account(
+        db_session,
+        business,
+        _plaid_item(db_session, business),
+        currency="USD",
+        current_balance=Decimal("500.00"),
+        balance_as_of=now,
+    )
+
+
+def _only_credit_account(db_session, business, now):
+    _cash_account(db_session, business).type = "credit"
+
+
+@pytest.mark.parametrize(
+    ("setup", "code"),
+    [
+        (_history_incomplete, "FORECAST_HISTORY_INCOMPLETE"),
+        (_needs_attention, "FORECAST_SYNC_NEEDS_ATTENTION"),
+        (_sync_stale, "FORECAST_SYNC_STALE"),
+        (_account_without_item, "FORECAST_SYNC_INCOMPLETE"),
+        (_balance_stale, "FORECAST_BALANCE_STALE"),
+        (_balance_missing, "FORECAST_BALANCE_MISSING"),
+        (_mixed_currencies, "FORECAST_CURRENCY_UNSUPPORTED"),
+        (_only_credit_account, "FORECAST_NO_CASH_ACCOUNTS"),
+    ],
+)
+def test_get_forecast_refuses_data_that_fails_requirements(
+    setup, code, client, db_session, headers_for
+):
+    user, business, now = _make_forecastable_business(db_session)
+    setup(db_session, business, now)
+    db_session.flush()
+    db_session.commit()
+
+    response = client.get(
+        f"/businesses/{business.id}/forecast?period=30", headers=headers_for(user)
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == code
+    assert _count_baselines(db_session, business.id) == 0
+
+
+def test_get_forecast_needs_a_cash_account(client, db_session, headers_for):
+    user = make_user(db_session)
+    business = make_business(db_session, user)
+    db_session.commit()
+
+    response = client.get(
+        f"/businesses/{business.id}/forecast?period=30", headers=headers_for(user)
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "FORECAST_NO_CASH_ACCOUNTS"
+    assert _count_baselines(db_session, business.id) == 0
+
+
+@pytest.mark.parametrize("days_apart", [0, 2])
+def test_internal_transfers_between_cash_accounts_are_excluded(days_apart, db_session):
+    _, business, now = _make_forecastable_business(
+        db_session, transactions=((90, 1), (-40, 5), (25, 30))
+    )
+    chequing = _cash_account(db_session, business)
+    savings = make_financial_account(
+        db_session,
+        business,
+        _plaid_item(db_session, business),
+        name="Test Savings",
+        current_balance=Decimal("200.00"),
+        balance_as_of=now,
+    )
+    service = CashFlowForecastService(db_session)
+    before = service.prepare_data(business.id)
+
+    make_transaction(
+        db_session,
+        chequing,
+        amount=Decimal("500.00"),
+        date=now.date() - dt.timedelta(days=10),
+        category="TRANSFER_OUT_ACCOUNT_TRANSFER",
+    )
+    make_transaction(
+        db_session,
+        savings,
+        amount=Decimal("-500.00"),
+        date=now.date() - dt.timedelta(days=10 - days_apart),
+        category="TRANSFER_IN_ACCOUNT_TRANSFER",
+    )
+    after = service.prepare_data(business.id)
+
+    assert after.daily_inflow == before.daily_inflow
+    assert after.daily_outflow == before.daily_outflow
+    assert after.average_daily_net_cash_flow == before.average_daily_net_cash_flow
