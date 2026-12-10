@@ -23,7 +23,7 @@ from tests.factories import (
 )
 
 
-def _make_forecastable_business(db_session, *, transactions=((90, 1),)):
+def _make_forecastable_business(db_session, *, transactions=((45, 1), (45, 89))):
     user = make_user(db_session)
     business = make_business(db_session, user)
     now = dt.datetime.now(dt.UTC)
@@ -144,12 +144,18 @@ def test_prepared_daily_flows_follow_plaid_signs_and_keep_a_year_at_most(
     assert data.average_daily_net_cash_flow == Decimal("85") / Decimal("90")
 
 
-def test_quiet_history_is_padded_to_90_days(db_session):
-    _, business, _ = _make_forecastable_business(db_session, transactions=((5, 3),))
+def test_quiet_days_in_the_90_day_window_are_padded(db_session):
+    _, business, _ = _make_forecastable_business(
+        db_session, transactions=((5, 3), (7, 89))
+    )
 
     data = CashFlowForecastService(db_session).prepare_data(business.id)
 
-    assert len(data.daily_inflow) == 90
+    assert len(data.daily_inflow) == len(data.daily_outflow) == 90
+    assert data.daily_outflow[0] == Decimal("7")
+    assert data.daily_outflow[-4] == Decimal("5")
+    assert sum(data.daily_outflow) == Decimal("12")
+    assert sum(data.daily_inflow) == Decimal("0")
 
 
 def _count_baselines(db_session, business_id):
@@ -240,6 +246,16 @@ def _only_credit_account(db_session, business, now):
     _cash_account(db_session, business).type = "credit"
 
 
+def _history_starts(days_ago):
+    def setup(db_session, business, now):
+        for txn in db_session.scalars(
+            select(Transaction).where(Transaction.business_id == business.id)
+        ):
+            txn.date = max(txn.date, now.date() - dt.timedelta(days=days_ago))
+
+    return setup
+
+
 @pytest.mark.parametrize(
     ("setup", "code"),
     [
@@ -251,6 +267,8 @@ def _only_credit_account(db_session, business, now):
         (_balance_missing, "FORECAST_BALANCE_MISSING"),
         (_mixed_currencies, "FORECAST_CURRENCY_UNSUPPORTED"),
         (_only_credit_account, "FORECAST_NO_CASH_ACCOUNTS"),
+        (_history_starts(30), "FORECAST_HISTORY_INSUFFICIENT"),
+        (_history_starts(88), "FORECAST_HISTORY_INSUFFICIENT"),
     ],
 )
 def test_get_forecast_refuses_data_that_fails_requirements(
@@ -287,7 +305,7 @@ def test_get_forecast_needs_a_cash_account(client, db_session, headers_for):
 @pytest.mark.parametrize("days_apart", [0, 2])
 def test_internal_transfers_between_cash_accounts_are_excluded(days_apart, db_session):
     _, business, now = _make_forecastable_business(
-        db_session, transactions=((90, 1), (-40, 5), (25, 30))
+        db_session, transactions=((90, 1), (-40, 5), (25, 30), (10, 89))
     )
     chequing = _cash_account(db_session, business)
     savings = make_financial_account(

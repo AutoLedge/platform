@@ -172,7 +172,9 @@ class ForecastDataPreparer:
                 "FORECAST_SYNC_STALE",
                 "Bank transactions must be synced within the last 48 hours.",
             )
-        if not transactions:
+        earliest = min((txn.date for txn in transactions), default=None)
+        history_start = now.date() - dt.timedelta(days=HISTORY_DAYS - 1)
+        if earliest is None or earliest > history_start:
             raise ForecastDataCondition(
                 "FORECAST_HISTORY_INSUFFICIENT",
                 "At least 90 days of usable transaction history is required.",
