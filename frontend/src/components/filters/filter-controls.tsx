@@ -49,8 +49,8 @@ export function TableSearch({
   }
   return (
     // Keyed by q so Back/Forward refill the field.
-    <form key={q ?? ""} role="search" onSubmit={handleSubmit} className="shrink-0">
-      <InputGroup className="w-[280px] md:max-lg:h-11">
+    <form key={q ?? ""} role="search" onSubmit={handleSubmit} className="shrink-0 max-md:w-full">
+      <InputGroup className="w-[280px] max-md:w-full md:max-lg:h-11">
         <InputGroupAddon>
           <SearchIcon />
         </InputGroupAddon>
@@ -387,7 +387,7 @@ export function StatusTabLinks({
 }) {
   const { href } = useFilterUrl(page);
   return (
-    <nav aria-label={label} className="flex items-center gap-1">
+    <nav aria-label={label} className="flex items-center gap-1 max-md:w-full max-md:overflow-x-auto max-md:[scrollbar-width:none]">
       {tabs.map((tab) => {
         const selected = tab.value === current;
         return (

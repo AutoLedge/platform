@@ -18,6 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { Schemas } from "@/lib/api";
 import { formatAccount, formatMoney, formatShortDate, parseLocalDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useBusinessCurrency } from "@/queries/businesses";
 import { transactionsQuery, type TransactionFilters } from "@/queries/transactions";
 import type { transactionsLoader } from "@/routes/transactions/transactions-loaders";
@@ -95,7 +96,7 @@ const COLUMN_COUNT = 8;
 
 /**
  * Date · Vendor · Account · Category · Status · Invoices · Amount · Actions. Tablet (rail) hides
- * Account and Category and narrows the rest, so Vendor keeps room. Below 768 the card scrolls.
+ * Account and Category and narrows the rest, so Vendor keeps room. Phones get a list.
  */
 function TransactionTableFrame({ children }: { children: ReactNode }) {
   return (
@@ -119,9 +120,38 @@ function TransactionTableFrame({ children }: { children: ReactNode }) {
   );
 }
 
-/** Same columns and row height as the table, so nothing jumps when the rows arrive. */
+const SKELETON_WIDTHS = ["w-3/4", "w-1/2", "w-2/3", "w-3/5", "w-4/5", "w-1/2", "w-2/3", "w-3/4"];
+
 function TableSkeleton() {
-  const widths = ["w-3/4", "w-1/2", "w-2/3", "w-3/5", "w-4/5", "w-1/2", "w-2/3", "w-3/4"];
+  return useIsMobile() ? <ListSkeleton /> : <DesktopTableSkeleton />;
+}
+
+/** The phone layout's skeleton: the same card rows as the list. */
+function ListSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading transactions">
+      <ul className="divide-y divide-border">
+        {SKELETON_WIDTHS.map((width, i) => (
+          <li key={i} className="flex flex-col gap-2 px-4 py-3">
+            <span className="flex items-center justify-between gap-4">
+              <Skeleton className={cn("h-3.5", width)} />
+              <Skeleton className="h-3.5 w-16" />
+            </span>
+            <Skeleton className="h-3 w-2/5" />
+            <Skeleton className="h-4 w-20" />
+          </li>
+        ))}
+      </ul>
+      <div className="flex min-h-[53px] items-center border-t border-border px-4">
+        <Skeleton className="h-3.5 w-40" />
+      </div>
+    </div>
+  );
+}
+
+/** Same columns and row height as the table, so nothing jumps when the rows arrive. */
+function DesktopTableSkeleton() {
+  const widths = SKELETON_WIDTHS;
   return (
     <div aria-busy="true" aria-label="Loading transactions">
       <TransactionTableFrame>
@@ -259,30 +289,22 @@ function TransactionTable({
           </Empty>
         )
       ) : (
-        <TransactionTableFrame>
-          {grouped && <GroupHeader>{`Pending · ${pendingRows.length}`}</GroupHeader>}
-          {pendingRows.map((transaction) => (
-            <TransactionRow
-              key={transaction.id}
-              businessId={businessId}
-              transaction={transaction}
-              businessCurrency={businessCurrency}
-            />
-          ))}
-          {grouped && clearedRows.length > 0 && <GroupHeader>Cleared</GroupHeader>}
-          {clearedRows.map((transaction) => (
-            <TransactionRow
-              key={transaction.id}
-              businessId={businessId}
-              transaction={transaction}
-              businessCurrency={businessCurrency}
-            />
-          ))}
-        </TransactionTableFrame>
+        <TransactionRows
+          businessId={businessId}
+          businessCurrency={businessCurrency}
+          groups={
+            grouped
+              ? [
+                  { label: `Pending · ${pendingRows.length}`, rows: pendingRows },
+                  ...(clearedRows.length > 0 ? [{ label: "Cleared", rows: clearedRows }] : []),
+                ]
+              : [{ label: null, rows: clearedRows }]
+          }
+        />
       )}
 
       {/* Same height with or without "Load more" (and as the skeleton footer): no shift. */}
-      <div className="flex min-h-[53px] items-center justify-between gap-4 border-t border-border px-4 py-2.5">
+      <div className="flex min-h-[53px] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border px-4 py-2.5">
         <p className="text-[13px] text-muted-foreground">
           Showing {rows.length} {rows.length === 1 ? "transaction" : "transactions"}
         </p>
@@ -300,6 +322,126 @@ function TransactionTable({
         </div>
       </div>
     </TableCard>
+  );
+}
+
+type RowGroup = { label: string | null; rows: Transaction[] };
+
+function TransactionRows({
+  businessId,
+  businessCurrency,
+  groups,
+}: {
+  businessId: string;
+  businessCurrency: string;
+  groups: RowGroup[];
+}) {
+  const isMobile = useIsMobile();
+  if (isMobile) {
+    return (
+      <ul className="divide-y divide-border">
+        {groups.map((group) => [
+          group.label && (
+            <li key={`group-${group.label}`} className="bg-background px-4 py-1.5 text-xs/4 font-medium text-muted-foreground uppercase">
+              {group.label}
+            </li>
+          ),
+          ...group.rows.map((transaction) => (
+            <TransactionListItem
+              key={transaction.id}
+              businessId={businessId}
+              transaction={transaction}
+              businessCurrency={businessCurrency}
+            />
+          )),
+        ])}
+      </ul>
+    );
+  }
+  return (
+    <TransactionTableFrame>
+      {groups.map((group) => [
+        group.label && <GroupHeader key={`group-${group.label}`}>{group.label}</GroupHeader>,
+        ...group.rows.map((transaction) => (
+          <TransactionRow
+            key={transaction.id}
+            businessId={businessId}
+            transaction={transaction}
+            businessCurrency={businessCurrency}
+          />
+        )),
+      ])}
+    </TransactionTableFrame>
+  );
+}
+
+/** What a row shows, worked out once for both the table row and the phone card. */
+function rowDisplay(transaction: Transaction, businessCurrency: string) {
+  // Plaid's sign: positive is money out of the account, negative is money in.
+  const outflow = !transaction.amount.startsWith("-");
+  const money = (value: string) => formatMoney(value, transaction.currency, { unsigned: true, businessCurrency });
+  const status = transaction.reconciliation_status ?? "pending";
+  const partial = status === "partial";
+  return {
+    outflow,
+    money,
+    status: status as typeof status,
+    partial,
+    category: formatCategory(transaction.category),
+    amountClass: transaction.pending ? "text-muted-foreground" : outflow ? "text-foreground" : "text-positive",
+    amount: (
+      <>
+        <span className="sr-only">{outflow ? "Money out" : "Money in"} </span>
+        {outflow ? "−" : "+"}
+        {money(transaction.amount)}
+      </>
+    ),
+  };
+}
+
+/** A phone row: vendor and amount, then date and account, then status and invoices. */
+function TransactionListItem({
+  businessId,
+  transaction,
+  businessCurrency,
+}: {
+  businessId: string;
+  transaction: Transaction;
+  businessCurrency: string;
+}) {
+  const { money, status, partial, category, amount, amountClass } = rowDisplay(transaction, businessCurrency);
+  return (
+    <li className="flex items-start gap-1 py-3 pr-2 pl-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="min-w-0 truncate text-[13px] font-medium text-foreground">
+            {transaction.merchant_name || transaction.description}
+          </span>
+          <span className={cn("shrink-0 text-[13px] font-medium tabular-nums", amountClass)}>{amount}</span>
+        </div>
+        <p className="truncate text-xs/4 text-muted-foreground">
+          {[
+            formatShortDate(parseLocalDate(transaction.date)),
+            formatAccount(transaction.account_name, transaction.account_mask),
+            category !== "—" ? category : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <MatchStatus status={status} detail={partial ? `${money(transaction.matched_amount)} matched` : undefined} />
+          {transaction.invoices.length > 0 && (
+            <InvoiceChips
+              businessId={businessId}
+              invoices={transaction.invoices}
+              withAmounts={partial || transaction.invoices.length > 1}
+              money={money}
+            />
+          )}
+        </div>
+      </div>
+      <TransactionRowMenu transaction={transaction} businessId={businessId} />
+    </li>
   );
 }
 
@@ -322,14 +464,7 @@ function TransactionRow({
   transaction: Transaction;
   businessCurrency: string;
 }) {
-  // Plaid's sign: positive is money out of the account, negative is money in.
-  const outflow = !transaction.amount.startsWith("-");
-  const money = (value: string) => formatMoney(value, transaction.currency, { unsigned: true, businessCurrency });
-  const amount = money(transaction.amount);
-  const category = formatCategory(transaction.category);
-  const pending = transaction.pending;
-  const status = transaction.reconciliation_status ?? "pending";
-  const partial = status === "partial";
+  const { money, status, partial, category, amount, amountClass } = rowDisplay(transaction, businessCurrency);
 
   return (
     <TableRow>
@@ -359,16 +494,7 @@ function TransactionRow({
           money={money}
         />
       </TableCell>
-      <TableCell
-        className={cn(
-          "text-right font-medium tabular-nums",
-          pending ? "text-muted-foreground" : outflow ? "text-foreground" : "text-positive",
-        )}
-      >
-        <span className="sr-only">{outflow ? "Money out" : "Money in"} </span>
-        {outflow ? "−" : "+"}
-        {amount}
-      </TableCell>
+      <TableCell className={cn("text-right font-medium tabular-nums", amountClass)}>{amount}</TableCell>
       <TableCell className="py-0 pr-2 pl-0">
         <TransactionRowMenu transaction={transaction} businessId={businessId} />
       </TableCell>
