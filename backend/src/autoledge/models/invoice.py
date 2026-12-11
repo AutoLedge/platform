@@ -122,13 +122,17 @@ class Invoice(TimestampMixin, Base):
     currency: Mapped[str] = mapped_column(Text)
     total: Mapped[Decimal] = mapped_column(Money)
     amount_matched: Mapped[Decimal] = mapped_column(Money, server_default=text("0"))
+    # Settled without a bank payment: a short payment written off, or the
+    # invoice marked paid outside the bank. Counts toward the status.
+    amount_written_off: Mapped[Decimal] = mapped_column(Money, server_default=text("0"))
 
     # Generated and stored by the database; the application never writes it.
     reconciliation_status: Mapped[str] = mapped_column(
         Text,
         Computed(
-            "CASE WHEN amount_matched = 0 THEN 'unmatched' "
-            "WHEN amount_matched < total THEN 'partial' ELSE 'matched' END",
+            "CASE WHEN amount_matched + amount_written_off = 0 THEN 'unmatched' "
+            "WHEN amount_matched + amount_written_off < total THEN 'partial' "
+            "ELSE 'matched' END",
             persisted=True,
         ),
     )
@@ -179,6 +183,10 @@ class Invoice(TimestampMixin, Base):
         CheckConstraint(
             "amount_matched >= 0 AND amount_matched <= total",
             name="amount_matched_range",
+        ),
+        CheckConstraint(
+            "amount_written_off >= 0 AND amount_matched + amount_written_off <= total",
+            name="amount_written_off_range",
         ),
     )
 

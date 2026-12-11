@@ -132,6 +132,7 @@ def _invoice_view(
         issue_date=invoice.issue_date,
         due_date=invoice.due_date,
         counterparty_normalized=counterparty_normalized,
+        written_off=invoice.amount_written_off,
     )
 
 
@@ -147,6 +148,7 @@ def _transaction_view(txn: Transaction, allocated: Decimal) -> engine.Transactio
         merchant_name=txn.merchant_name,
         description=txn.description,
         allocated=allocated,
+        category=txn.category,
     )
 
 
@@ -374,7 +376,7 @@ def _transaction_rows(
 
 
 def _open_invoice() -> ColumnElement[bool]:
-    return Invoice.total - Invoice.amount_matched > 0
+    return Invoice.total - Invoice.amount_matched - Invoice.amount_written_off > 0
 
 
 def _open_transaction(allocations: Subquery) -> ColumnElement[bool]:

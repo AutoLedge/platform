@@ -3,6 +3,7 @@
 from autoledge.models.account import FinancialAccount
 from autoledge.models.baseline_forecast import BaselineForecast
 from autoledge.models.business import Business, BusinessMembership, MembershipRole
+from autoledge.models.discrepancy import DiscrepancyResolution, ResolutionAction
 from autoledge.models.invoice import (
     Counterparty,
     Invoice,
@@ -23,6 +24,7 @@ __all__ = [
     "Business",
     "BusinessMembership",
     "Counterparty",
+    "DiscrepancyResolution",
     "BaselineForecast",
     "FinancialAccount",
     "Invoice",
@@ -35,6 +37,7 @@ __all__ = [
     "PlaidItem",
     "ReconciliationMatch",
     "ReconciliationStatus",
+    "ResolutionAction",
     "Transaction",
     "User",
 ]

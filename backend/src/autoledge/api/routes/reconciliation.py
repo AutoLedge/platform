@@ -148,7 +148,7 @@ def _amounts(db: Session, business_id: uuid.UUID) -> list[CurrencyAmounts]:
         )
     )
 
-    remaining = Invoice.total - Invoice.amount_matched
+    remaining = Invoice.total - Invoice.amount_matched - Invoice.amount_written_off
     invoice_rows = db.execute(
         select(
             Invoice.currency,

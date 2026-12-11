@@ -105,7 +105,7 @@ class SuggestionInvoice(BaseModel):
     direction: InvoiceDirection
     currency: str
     total: Decimal
-    remaining: Decimal  # total - amount_matched
+    remaining: Decimal  # total - amount_matched - amount_written_off
     issue_date: dt.date
     due_date: dt.date | None
 

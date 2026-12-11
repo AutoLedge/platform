@@ -172,7 +172,7 @@ def _response(row) -> InvoiceResponse:
     return InvoiceResponse(
         **columns,
         counterparty_name=counterparty_name,
-        remaining=invoice.total - invoice.amount_matched,
+        remaining=invoice.total - invoice.amount_matched - invoice.amount_written_off,
         overdue=overdue,
         has_file=file is not None,
     )
@@ -479,7 +479,8 @@ def update_invoice(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Due date can't be before the issue date",
         )
-    if "total" in changes and changes["total"] < invoice.amount_matched:
+    settled = invoice.amount_matched + invoice.amount_written_off
+    if "total" in changes and changes["total"] < settled:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             detail="Total can't be below the amount already matched",

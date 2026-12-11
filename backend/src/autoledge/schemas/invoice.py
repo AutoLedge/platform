@@ -156,7 +156,7 @@ class InvoiceResponse(BaseModel):
     currency: str
     total: Decimal
     amount_matched: Decimal
-    remaining: Decimal  # total - amount_matched
+    remaining: Decimal  # total - amount_matched - amount_written_off
     reconciliation_status: ReconciliationStatus
     overdue: bool  # due before today (UTC) and not fully matched
     notes: str | None

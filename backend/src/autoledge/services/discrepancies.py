@@ -137,7 +137,7 @@ def overdue_unpaid(invoices: list[InvoiceView], today: dt.date) -> list[Discrepa
     window when they have none) by more than the grace period."""
     found = []
     for invoice in invoices:
-        if invoice.matched > 0:
+        if invoice.matched > 0 or invoice.remaining <= 0:
             continue
         days = _days_past_due(invoice, today)
         if days <= DUE_GRACE_DAYS:

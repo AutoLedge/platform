@@ -48,10 +48,11 @@ class InvoiceView:
     issue_date: dt.date
     due_date: dt.date | None
     counterparty_normalized: str
+    written_off: Decimal = ZERO  # settled without a bank payment
 
     @property
     def remaining(self) -> Decimal:
-        return self.total - self.matched
+        return self.total - self.matched - self.written_off
 
 
 @dataclass(frozen=True)
