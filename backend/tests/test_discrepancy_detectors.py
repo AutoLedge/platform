@@ -1,0 +1,178 @@
+"""Unit tests for the pure discrepancy detectors: no database.
+
+The default invoice is a payable CAD invoice of 100.00 issued 2026-11-01, due
+2026-11-30, so its payment window ends 2026-12-14 and it counts as overdue
+from 2026-12-15 (more than 14 days past due).
+"""
+
+import datetime as dt
+import subprocess
+import sys
+import uuid
+from decimal import Decimal
+
+import pytest
+
+from autoledge.services import discrepancies as d
+from autoledge.services.reconciliation import InvoiceView, TransactionView
+
+D = Decimal
+
+
+def day(text: str) -> dt.date:
+    return dt.date.fromisoformat(text)
+
+
+def inv(n=1, **changes) -> InvoiceView:
+    values = {
+        "id": uuid.UUID(int=n),
+        "direction": "payable",
+        "currency": "CAD",
+        "total": D("100.00"),
+        "matched": D("0"),
+        "issue_date": day("2026-11-01"),
+        "due_date": day("2026-11-30"),
+        "counterparty_normalized": "acme supplies",
+    }
+    return InvoiceView(**(values | changes))
+
+
+def txn(n=1001, **changes) -> TransactionView:
+    values = {
+        "id": uuid.UUID(int=n),
+        "amount": D("100.00"),
+        "currency": "CAD",
+        "date": day("2026-11-20"),
+        "pending": False,
+        "removed": False,
+        "marked": False,
+        "merchant_name": "Acme Supplies",
+        "description": "POS ACME SUPPLIES 1234",
+        "allocated": D("0"),
+    }
+    return TransactionView(**(values | changes))
+
+
+def test_detectors_import_nothing_from_the_database_layer():
+    code = (
+        "import sys, autoledge.services.discrepancies; "
+        "bad = [m for m in sys.modules if m.split('.')[0] in "
+        "('sqlalchemy', 'psycopg', 'logging') or m.startswith('autoledge.db') "
+        "or m.startswith('autoledge.models')]; print(bad)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == "[]"
+
+
+# --- short paid ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("matched", "today", "expected"),
+    [
+        (D("99.00"), day("2026-12-15"), d.LOW),  # 1% short: a fee
+        (D("95.00"), day("2026-12-15"), d.MEDIUM),
+        (D("50.00"), day("2026-12-15"), d.HIGH),
+        (D("95.00"), day("2026-12-14"), None),  # the window's last day
+        (D("100.00"), day("2027-01-30"), None),  # fully paid
+        (D("0"), day("2027-01-30"), None),  # nothing paid: that's overdue
+    ],
+)
+def test_short_paid(matched, today, expected):
+    found = d.short_paid([inv(matched=matched)], today)
+    assert [f.severity for f in found] == ([expected] if expected else [])
+    if expected:
+        assert found[0].kind == d.SHORT_PAID
+        assert found[0].amount == D("100.00") - matched
+        assert found[0].invoice_ids == (uuid.UUID(int=1),)
+
+
+def test_short_paid_uses_the_window_without_a_due_date():
+    invoice = inv(matched=D("90.00"), due_date=None)  # window ends 2026-12-16
+    assert d.short_paid([invoice], day("2026-12-16")) == []
+    assert len(d.short_paid([invoice], day("2026-12-17"))) == 1
+
+
+# --- overpaid -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"allocated": D("99.00")}, d.LOW),
+        ({"allocated": D("60.00")}, d.MEDIUM),
+        ({"allocated": D("100.00")}, None),  # fully allocated
+        ({"allocated": D("0")}, None),  # unmatched: not a discrepancy
+        ({"allocated": D("60.00"), "pending": True}, None),
+        ({"allocated": D("60.00"), "removed": True}, None),
+        ({"allocated": D("60.00"), "amount": D("-100.00")}, d.MEDIUM),  # money in
+    ],
+)
+def test_overpaid(changes, expected):
+    found = d.overpaid([txn(**changes)])
+    assert [f.severity for f in found] == ([expected] if expected else [])
+    if expected:
+        assert found[0].amount == D("100.00") - changes["allocated"]
+        assert found[0].transaction_ids == (uuid.UUID(int=1001),)
+
+
+# --- overdue ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("today", "expected", "days"),
+    [
+        (day("2026-12-14"), None, None),  # 14 days past due: still in grace
+        (day("2026-12-15"), d.LOW, 15),
+        (day("2026-12-31"), d.MEDIUM, 31),
+        (day("2027-01-30"), d.HIGH, 61),
+    ],
+)
+def test_overdue_unpaid(today, expected, days):
+    found = d.overdue_unpaid([inv()], today)
+    assert [f.severity for f in found] == ([expected] if expected else [])
+    if expected:
+        assert found[0].days == days
+        assert found[0].amount == D("100.00")
+
+
+def test_overdue_ignores_partly_paid_invoices():
+    assert d.overdue_unpaid([inv(matched=D("10.00"))], day("2027-01-30")) == []
+
+
+def test_overdue_without_a_due_date_counts_from_the_usual_window():
+    invoice = inv(due_date=None)  # 45 days after issue: 2026-12-16
+    assert d.overdue_unpaid([invoice], day("2026-12-30")) == []
+    assert d.overdue_unpaid([invoice], day("2026-12-31"))[0].days == 15
+
+
+# --- detect -------------------------------------------------------------------
+
+
+def test_detect_orders_by_severity_then_kind_and_ignores_input_order():
+    invoices = [inv(1, matched=D("99.00")), inv(2), inv(3, matched=D("40.00"))]
+    transactions = [txn(1001, allocated=D("60.00"))]
+    today = day("2027-01-30")
+    found = d.detect(invoices, transactions, today)
+    assert [(f.severity, f.kind) for f in found] == [
+        (d.HIGH, d.OVERDUE_UNPAID),
+        (d.HIGH, d.SHORT_PAID),
+        (d.MEDIUM, d.OVERPAID),
+        (d.LOW, d.SHORT_PAID),
+    ]
+    assert d.detect(invoices[::-1], transactions, today) == found
+
+
+def test_key_is_the_kind_and_the_sorted_record_ids():
+    flag = d.Discrepancy(
+        kind="x",
+        severity=d.LOW,
+        invoice_ids=(uuid.UUID(int=2),),
+        transaction_ids=(uuid.UUID(int=1),),
+        amount=D("1"),
+        currency="CAD",
+        detail="",
+    )
+    assert flag.key == f"x:{uuid.UUID(int=1)}:{uuid.UUID(int=2)}"

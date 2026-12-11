@@ -130,7 +130,7 @@ def eligibility_problem(invoice: InvoiceView, txn: TransactionView) -> str | Non
 # --- Scoring ------------------------------------------------------------------
 
 
-def _window(invoice: InvoiceView) -> tuple[dt.date, dt.date]:
+def payment_window(invoice: InvoiceView) -> tuple[dt.date, dt.date]:
     """The dates a payment is expected in, both inclusive."""
     if invoice.due_date is not None:
         end = invoice.due_date + dt.timedelta(days=DUE_GRACE_DAYS)
@@ -151,7 +151,7 @@ def _amount_reason(invoice: InvoiceView, txn: TransactionView) -> Reason | None:
 
 
 def _date_reason(invoice: InvoiceView, txn: TransactionView) -> Reason | None:
-    start, end = _window(invoice)
+    start, end = payment_window(invoice)
     if start <= txn.date <= end:
         return Reason(
             "date_in_window",
