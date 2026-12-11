@@ -60,7 +60,7 @@ export function ConnectionCard({ businessId, item, isOwner }: { businessId: stri
         children: "Review",
         onClick: () => {
           toast.close(id);
-          navigate(reconciliationPath(businessId, "attention"));
+          navigate(reconciliationPath(businessId, "discrepancies"));
         },
       },
     });

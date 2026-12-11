@@ -10,6 +10,8 @@ export const reconciliationKeys = {
   candidates: (businessId: string, subject: "invoice" | "transaction", id: string) =>
     [...reconciliationKeys.all(businessId), "candidates", subject, id] as const,
   needsAttention: (businessId: string) => [...reconciliationKeys.all(businessId), "needs-attention"] as const,
+  discrepancies: (businessId: string) => [...reconciliationKeys.all(businessId), "discrepancies"] as const,
+  resolutions: (businessId: string) => [...reconciliationKeys.all(businessId), "discrepancy-resolutions"] as const,
 };
 
 const SUGGESTIONS_PAGE_SIZE = 20;
@@ -70,4 +72,20 @@ export const needsAttentionQuery = (businessId: string) =>
       apiFetch<Schemas["NeedsAttentionList"]>(`${businessPath(businessId)}/reconciliation/needs-attention`, {
         signal,
       }),
+  });
+
+/** Open discrepancies, most severe first, with the invoices and transactions behind each. No paging. */
+export const discrepanciesQuery = (businessId: string) =>
+  queryOptions({
+    queryKey: reconciliationKeys.discrepancies(businessId),
+    queryFn: ({ signal }) =>
+      apiFetch<Schemas["DiscrepancyList"]>(`${businessPath(businessId)}/discrepancies`, { signal }),
+  });
+
+/** Every discrepancy decision, newest first: the audit trail. */
+export const discrepancyResolutionsQuery = (businessId: string) =>
+  queryOptions({
+    queryKey: reconciliationKeys.resolutions(businessId),
+    queryFn: ({ signal }) =>
+      apiFetch<Schemas["ResolutionList"]>(`${businessPath(businessId)}/discrepancies/resolutions`, { signal }),
   });

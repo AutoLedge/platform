@@ -20,7 +20,7 @@ export function SummaryTiles({ businessId, view }: { businessId: string; view: R
   const { data, isPending, isError } = useQuery(reconciliationSummaryQuery(businessId));
   const count = (pick: (summary: NonNullable<typeof data>) => number) =>
     isPending ? undefined : isError || !data ? "–" : pick(data);
-  const attention = data?.needs_attention ?? 0;
+  const discrepancies = (data?.open_discrepancies ?? 0) + (data?.needs_attention ?? 0);
 
   return (
     <nav aria-label="Reconciliation summary" className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
@@ -33,12 +33,12 @@ export function SummaryTiles({ businessId, view }: { businessId: string; view: R
         icon={<ArrowRightIcon />}
       />
       <Tile
-        to={reconciliationPath(businessId, "attention")}
-        selected={view === "attention"}
-        label="Matches needing attention"
-        value={count((s) => s.needs_attention)}
-        caption="The bank changed a confirmed payment"
-        flag={attention > 0}
+        to={reconciliationPath(businessId, "discrepancies")}
+        selected={view === "discrepancies" || view === "resolved"}
+        label="Discrepancies"
+        value={count((s) => s.open_discrepancies + s.needs_attention)}
+        caption="Payments that don't add up"
+        flag={discrepancies > 0}
         icon={<ArrowRightIcon />}
       />
       {/* Counts of rows (integers), not money: adding them is safe. */}

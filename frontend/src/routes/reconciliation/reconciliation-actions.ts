@@ -19,7 +19,16 @@ export type ReconciliationIntent =
   | { intent: "reject"; invoice_id: string; transaction_id: string; source?: Schemas["MatchSource"] }
   | { intent: "unmatch"; match_id: string }
   | { intent: "mark-no-invoice"; transaction_id: string }
-  | { intent: "unmark-no-invoice"; transaction_id: string };
+  | { intent: "unmark-no-invoice"; transaction_id: string }
+  | {
+      intent: "resolve-discrepancy";
+      key: string;
+      action: Schemas["ResolutionAction"];
+      note?: string;
+      /** Write-offs only; a decimal string as typed. */
+      amount?: string;
+    }
+  | { intent: "reopen-discrepancy"; key: string };
 
 /** Each result echoes the request, so a list can tell which row it belongs to. */
 export type ReconciliationActionResult =
@@ -31,6 +40,13 @@ export type ReconciliationActionResult =
       request: ReconciliationIntent;
       transaction: Schemas["TransactionResponse"];
     }
+  | {
+      ok: true;
+      intent: "resolve-discrepancy";
+      request: ReconciliationIntent;
+      resolution: Schemas["ResolutionResponse"];
+    }
+  | { ok: true; intent: "reopen-discrepancy"; request: ReconciliationIntent }
   | { ok: false; intent: ReconciliationIntent["intent"]; request: ReconciliationIntent; status: number; error: string };
 
 /**
@@ -72,6 +88,18 @@ export async function readReconciliationIntent(request: Request): Promise<Reconc
     case "unmark-no-invoice":
       if (!isText(value.transaction_id)) break;
       return { intent: value.intent, transaction_id: value.transaction_id };
+    case "resolve-discrepancy":
+      if (!isText(value.key) || !isText(value.action)) break;
+      return {
+        intent: "resolve-discrepancy",
+        key: value.key,
+        action: value.action as Schemas["ResolutionAction"],
+        note: isText(value.note) ? value.note.trim() : undefined,
+        amount: isText(value.amount) ? value.amount.trim() : undefined,
+      };
+    case "reopen-discrepancy":
+      if (!isText(value.key)) break;
+      return { intent: "reopen-discrepancy", key: value.key };
   }
   throw new Response("Bad request", { status: 400 });
 }
@@ -129,6 +157,21 @@ export async function handleReconciliationIntent(
           { method: payload.intent === "mark-no-invoice" ? "POST" : "DELETE" },
         );
         result = { ok: true, intent: payload.intent, request: payload, transaction };
+        break;
+      }
+      case "resolve-discrepancy": {
+        const body: Schemas["ResolveRequest"] = { action: payload.action, note: payload.note ?? null };
+        if (payload.amount) body.amount = payload.amount;
+        const resolution = await apiFetch<Schemas["ResolutionResponse"]>(
+          `${base}/discrepancies/${encodeURIComponent(payload.key)}/resolve`,
+          { method: "POST", json: body },
+        );
+        result = { ok: true, intent: "resolve-discrepancy", request: payload, resolution };
+        break;
+      }
+      case "reopen-discrepancy": {
+        await apiFetch<void>(`${base}/discrepancies/${encodeURIComponent(payload.key)}/reopen`, { method: "POST" });
+        result = { ok: true, intent: "reopen-discrepancy", request: payload };
         break;
       }
     }

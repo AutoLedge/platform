@@ -52,12 +52,15 @@ export function trimAmount(value: string): string {
 }
 
 /** The Reconciliation page's sections, on the `view` URL parameter. The first is the default. */
-export const RECONCILIATION_VIEWS = ["suggestions", "attention"] as const;
+export const RECONCILIATION_VIEWS = ["suggestions", "discrepancies", "resolved"] as const;
 export type ReconciliationView = (typeof RECONCILIATION_VIEWS)[number];
 
-/** The `view` parameter; anything unknown (including the old `invoices`/`transactions`) is `suggestions`. */
+/**
+ * The `view` parameter; the old `attention` (now part of discrepancies) maps to `discrepancies`, and
+ * anything else unknown (including the old `invoices`/`transactions`) is `suggestions`.
+ */
 export function parseReconciliationView(params: URLSearchParams): ReconciliationView {
-  const view = params.get("view");
+  const view = params.get("view") === "attention" ? "discrepancies" : params.get("view");
   return (RECONCILIATION_VIEWS as readonly string[]).includes(view ?? "") ? (view as ReconciliationView) : "suggestions";
 }
 
@@ -75,3 +78,41 @@ export function unmatchedInvoicesPath(businessId: string): string {
 export function unmatchedTransactionsPath(businessId: string): string {
   return `/b/${businessId}/transactions?reconciliation=unmatched`;
 }
+
+type DiscrepancyKind = Schemas["DiscrepancyResponse"]["kind"];
+
+const KIND_TEXT: Record<DiscrepancyKind, string> = {
+  short_paid: "Paid short",
+  overpaid: "Paid more than invoiced",
+  overdue_unpaid: "Overdue with no payment",
+  duplicate_invoice: "Possible duplicate invoice",
+  duplicate_payment: "Possible duplicate payment",
+  unusual_transaction: "Unusual amount",
+};
+
+export function discrepancyKindText(kind: DiscrepancyKind): string {
+  return KIND_TEXT[kind] ?? "Discrepancy";
+}
+
+/** What the gap amount means for each kind, as a label next to it. */
+const GAP_TEXT: Record<DiscrepancyKind, string> = {
+  short_paid: "short",
+  overpaid: "left over",
+  overdue_unpaid: "unpaid",
+  duplicate_invoice: "each",
+  duplicate_payment: "each",
+  unusual_transaction: "from usual",
+};
+
+export function discrepancyGapText(kind: DiscrepancyKind): string {
+  return GAP_TEXT[kind] ?? "";
+}
+
+export const RESOLUTION_ACTION_TEXT: Record<Schemas["ResolutionAction"], { label: string; help: string }> = {
+  write_off: { label: "Write off the difference", help: "Close the invoice: the gap was a fee or a discount." },
+  credit: { label: "Keep as a credit", help: "The extra stays with the counterparty for a later invoice." },
+  not_duplicate: { label: "Not a duplicate", help: "Both are real and should stay." },
+  paid_outside: { label: "Paid outside the bank", help: "Close the invoice: it was paid in cash or another account." },
+  expected: { label: "Expected", help: "The amount is right; stop flagging it." },
+  dismiss: { label: "Dismiss", help: "Hide it without changing anything. Say why." },
+};

@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { useLoaderData, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { InfoIcon, SparklesIcon } from "lucide-react";
+import { HistoryIcon, InfoIcon, SparklesIcon } from "lucide-react";
 import { StatusTabLinks } from "@/components/filters/filter-controls";
+import { DiscrepancyList, ResolvedList } from "@/components/reconciliation/discrepancies";
 import { MatchesNeedingAttention } from "@/components/reconciliation/matches-needing-attention";
 import { SuggestedMatches } from "@/components/reconciliation/suggested-matches";
 import { SummaryTiles } from "@/components/reconciliation/summary-tiles";
@@ -12,8 +13,8 @@ import { reconciliationSummaryQuery } from "@/queries/reconciliation";
 import type { reconciliationLoader } from "@/routes/reconciliation/reconciliation-loaders";
 
 // A work queue, not a second list: only what the Transactions and Invoices pages can't show
-// (pairs AutoLedge suggests, and matches the bank has since changed). Their Unmatched tabs are the
-// unmatched lists; tiles 3 and 4 and the aside's links open them.
+// (pairs AutoLedge suggests, and discrepancies, including matches the bank has since changed).
+// Their Unmatched tabs are the unmatched lists; tiles 3 and 4 and the aside's links open them.
 export default function Reconciliation() {
   const businessId = useParams().businessId!;
   const { view } = useLoaderData<typeof reconciliationLoader>();
@@ -24,18 +25,16 @@ export default function Reconciliation() {
       <h1 className="sr-only">Reconciliation</h1>
       <SummaryTiles businessId={businessId} view={view} />
       <div className="grid grid-cols-[minmax(0,1fr)_352px] items-start gap-4 max-lg:grid-cols-1">
-        <section
-          aria-label={view === "attention" ? "Matches needing attention" : "Suggested matches"}
-          className="overflow-hidden rounded-lg border border-border bg-card"
-        >
+        <section aria-label={VIEW_LABEL[view]} className="overflow-hidden rounded-lg border border-border bg-card">
           <ViewTabs businessId={businessId} view={view} />
-          {view === "attention" ? (
+          {view === "discrepancies" ? (
+            <DiscrepanciesView businessId={businessId} />
+          ) : view === "resolved" ? (
             <>
-              <InfoStrip icon={<InfoIcon aria-hidden="true" />}>
-                You confirmed these matches earlier. The bank has since changed the transaction. Unmatch to put the
-                invoice back in the queue.
+              <InfoStrip icon={<HistoryIcon aria-hidden="true" />}>
+                Every resolution, newest first, with who made it. Reopening undoes it, including a write-off.
               </InfoStrip>
-              <MatchesNeedingAttention businessId={businessId} />
+              <ResolvedList businessId={businessId} />
             </>
           ) : (
             <>
@@ -53,6 +52,35 @@ export default function Reconciliation() {
   );
 }
 
+const VIEW_LABEL: Record<ReconciliationView, string> = {
+  suggestions: "Suggested matches",
+  discrepancies: "Discrepancies",
+  resolved: "Resolved discrepancies",
+};
+
+// Matches the bank changed are discrepancies too; they keep their own list (Unmatch is their fix)
+// above the computed ones, shown only when there are any.
+function DiscrepanciesView({ businessId }: { businessId: string }) {
+  const { data } = useQuery(reconciliationSummaryQuery(businessId));
+  return (
+    <>
+      <InfoStrip icon={<InfoIcon aria-hidden="true" />}>
+        Payments that don't add up, overdue invoices, possible duplicates and unusual amounts. Each shows the numbers
+        behind it; resolving one is saved with your name.
+      </InfoStrip>
+      {!!data?.needs_attention && (
+        <div className="border-b border-border">
+          <h2 className="px-4 pt-3 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            Matches the bank changed
+          </h2>
+          <MatchesNeedingAttention businessId={businessId} />
+        </div>
+      )}
+      <DiscrepancyList businessId={businessId} />
+    </>
+  );
+}
+
 function ViewTabs({ businessId, view }: { businessId: string; view: ReconciliationView }) {
   // The counts cover the whole business, so they come from the summary, not the loaded rows.
   const { data, isPending } = useQuery(reconciliationSummaryQuery(businessId));
@@ -66,12 +94,17 @@ function ViewTabs({ businessId, view }: { businessId: string; view: Reconciliati
         label="Reconciliation views"
         tabs={[
           { label: "Suggested matches", value: undefined, count: count(data?.open_suggestions) },
-          { label: "Matches needing attention", value: "attention", count: count(data?.needs_attention) },
+          {
+            label: "Discrepancies",
+            value: "discrepancies",
+            count: count(data && data.open_discrepancies + data.needs_attention),
+          },
+          { label: "Resolved", value: "resolved" },
         ]}
       />
       <span className="flex-1" />
       <span className="pr-2 text-xs text-muted-foreground">
-        {view === "attention" ? "The list refreshes after every bank refresh" : "Counts cover everything, not just this page"}
+        {view === "suggestions" ? "Counts cover everything, not just this page" : "Checked again on every visit"}
       </span>
     </div>
   );
