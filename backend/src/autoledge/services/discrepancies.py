@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 
+from autoledge.services.names import name_words
 from autoledge.services.reconciliation import (
     DUE_GRACE_DAYS,
     NO_DUE_WINDOW_DAYS,
@@ -24,6 +25,8 @@ from autoledge.services.reconciliation import (
 SHORT_PAID = "short_paid"
 OVERPAID = "overpaid"
 OVERDUE_UNPAID = "overdue_unpaid"
+DUPLICATE_INVOICE = "duplicate_invoice"
+DUPLICATE_PAYMENT = "duplicate_payment"
 
 HIGH = "high"
 MEDIUM = "medium"
@@ -34,6 +37,8 @@ FEE_SHARE = Decimal("0.02")  # a gap this small is usually a fee or a discount
 SMALL_SHARE = Decimal("0.10")
 OVERDUE_MEDIUM_DAYS = 30
 OVERDUE_HIGH_DAYS = 60
+DUPLICATE_INVOICE_DAYS = 7  # issue dates this close, same counterparty and total
+DUPLICATE_PAYMENT_DAYS = 3  # posting dates this close, same payee and amount
 
 
 @dataclass(frozen=True)
@@ -152,6 +157,84 @@ def overdue_unpaid(invoices: list[InvoiceView], today: dt.date) -> list[Discrepa
     return found
 
 
+def _close_pairs(items, group_key, date_of, max_days):
+    """Pairs of items with the same group key whose dates are at most
+    `max_days` apart, each pair in date order."""
+    groups = {}
+    for item in items:
+        key = group_key(item)
+        if key is not None:
+            groups.setdefault(key, []).append(item)
+    pairs = []
+    for members in groups.values():
+        members.sort(key=lambda item: (date_of(item), str(item.id)))
+        for i, first in enumerate(members):
+            for second in members[i + 1 :]:
+                if (date_of(second) - date_of(first)).days > max_days:
+                    break
+                pairs.append((first, second))
+    return pairs
+
+
+def duplicate_invoices(invoices: list[InvoiceView]) -> list[Discrepancy]:
+    """Invoices for the same counterparty, direction and total issued within
+    a few days of each other: probably entered twice under two numbers."""
+    pairs = _close_pairs(
+        invoices,
+        lambda i: (
+            i.counterparty_normalized,
+            i.direction,
+            i.currency,
+            i.total,
+        ),
+        lambda i: i.issue_date,
+        DUPLICATE_INVOICE_DAYS,
+    )
+    return [
+        Discrepancy(
+            kind=DUPLICATE_INVOICE,
+            severity=HIGH if first.matched > 0 and second.matched > 0 else MEDIUM,
+            invoice_ids=(first.id, second.id),
+            transaction_ids=(),
+            amount=first.total,
+            currency=first.currency,
+            detail="Two invoices for the same counterparty and total were "
+            "issued a few days apart",
+        )
+        for first, second in pairs
+    ]
+
+
+def _payee(txn: TransactionView) -> str | None:
+    words = name_words(txn.merchant_name or txn.description or "")
+    return " ".join(words) or None
+
+
+def duplicate_payments(transactions: list[TransactionView]) -> list[Discrepancy]:
+    """Posted transactions with the same payee, amount and direction a few
+    days apart: possibly charged or paid twice."""
+    live = [t for t in transactions if not (t.removed or t.pending or t.marked)]
+    pairs = _close_pairs(
+        live,
+        lambda t: (_payee(t), t.currency, t.amount) if _payee(t) else None,
+        lambda t: t.date,
+        DUPLICATE_PAYMENT_DAYS,
+    )
+    return [
+        Discrepancy(
+            kind=DUPLICATE_PAYMENT,
+            severity=MEDIUM,
+            invoice_ids=(),
+            transaction_ids=(first.id, second.id),
+            amount=abs(first.amount),
+            currency=first.currency,
+            detail="Two transactions with the same payee and amount were "
+            "posted a few days apart",
+        )
+        for first, second in pairs
+    ]
+
+
 def sort_key(discrepancy: Discrepancy) -> tuple[int, str, str]:
     """Most severe first, then by kind and records, so the order never depends
     on the input order."""
@@ -172,5 +255,7 @@ def detect(
         *short_paid(invoices, today),
         *overpaid(transactions),
         *overdue_unpaid(invoices, today),
+        *duplicate_invoices(invoices),
+        *duplicate_payments(transactions),
     ]
     return sorted(found, key=sort_key)

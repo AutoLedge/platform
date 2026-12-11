@@ -148,11 +148,82 @@ def test_overdue_without_a_due_date_counts_from_the_usual_window():
     assert d.overdue_unpaid([invoice], day("2026-12-31"))[0].days == 15
 
 
+# --- duplicates ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("changes", "flagged"),
+    [
+        ({}, True),
+        ({"issue_date": day("2026-11-08")}, True),  # 7 days apart
+        ({"issue_date": day("2026-11-09")}, False),  # 8 days apart
+        ({"total": D("100.01")}, False),
+        ({"counterparty_normalized": "other co"}, False),
+        ({"direction": "receivable"}, False),
+        ({"currency": "USD"}, False),
+    ],
+)
+def test_duplicate_invoices(changes, flagged):
+    found = d.duplicate_invoices([inv(1), inv(2, **changes)])
+    assert len(found) == (1 if flagged else 0)
+    if flagged:
+        assert found[0].invoice_ids == (uuid.UUID(int=1), uuid.UUID(int=2))
+        assert found[0].amount == D("100.00")
+        assert found[0].severity == d.MEDIUM
+
+
+def test_duplicate_invoices_both_paid_is_high():
+    found = d.duplicate_invoices([inv(1, matched=D("100")), inv(2, matched=D("5"))])
+    assert found[0].severity == d.HIGH
+
+
+def test_monthly_invoices_of_the_same_amount_are_not_duplicates():
+    invoices = [inv(n, issue_date=day(f"2026-{n:02d}-01")) for n in range(1, 13)]
+    assert d.duplicate_invoices(invoices) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "flagged"),
+    [
+        ({}, True),
+        ({"date": day("2026-11-23")}, True),  # 3 days apart
+        ({"date": day("2026-11-24")}, False),
+        ({"amount": D("100.50")}, False),
+        ({"amount": D("-100.00")}, False),  # money in, not out
+        ({"merchant_name": "Other Co"}, False),
+        ({"merchant_name": "ACME supplies!"}, True),  # same words
+        ({"pending": True}, False),
+        ({"removed": True}, False),
+        ({"marked": True}, False),
+    ],
+)
+def test_duplicate_payments(changes, flagged):
+    found = d.duplicate_payments([txn(1001), txn(1002, **changes)])
+    assert len(found) == (1 if flagged else 0)
+    if flagged:
+        assert found[0].transaction_ids == (uuid.UUID(int=1001), uuid.UUID(int=1002))
+        assert found[0].amount == D("100.00")
+
+
+def test_payments_without_a_payee_are_not_compared():
+    blank = {"merchant_name": None, "description": None}
+    assert d.duplicate_payments([txn(1001, **blank), txn(1002, **blank)]) == []
+
+
+def test_three_close_payments_give_every_pair():
+    payments = [txn(1001), txn(1002), txn(1003, date=day("2026-11-21"))]
+    assert len(d.duplicate_payments(payments)) == 3
+
+
 # --- detect -------------------------------------------------------------------
 
 
 def test_detect_orders_by_severity_then_kind_and_ignores_input_order():
-    invoices = [inv(1, matched=D("99.00")), inv(2), inv(3, matched=D("40.00"))]
+    invoices = [
+        inv(1, matched=D("99.00"), counterparty_normalized="a"),
+        inv(2, counterparty_normalized="b"),
+        inv(3, matched=D("40.00"), counterparty_normalized="c"),
+    ]
     transactions = [txn(1001, allocated=D("60.00"))]
     today = day("2027-01-30")
     found = d.detect(invoices, transactions, today)
