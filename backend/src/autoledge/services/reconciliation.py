@@ -66,6 +66,7 @@ class TransactionView:
     merchant_name: str | None
     description: str | None
     allocated: Decimal  # the sum of its confirmed matches
+    category: str | None = None  # Plaid's detailed category
 
     @property
     def remaining(self) -> Decimal:

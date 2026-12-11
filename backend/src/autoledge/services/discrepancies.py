@@ -9,6 +9,7 @@ Plaid's sign, as in the engine: amount above 0 is money out, below 0 is in.
 """
 
 import datetime as dt
+import statistics
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
@@ -27,6 +28,7 @@ OVERPAID = "overpaid"
 OVERDUE_UNPAID = "overdue_unpaid"
 DUPLICATE_INVOICE = "duplicate_invoice"
 DUPLICATE_PAYMENT = "duplicate_payment"
+UNUSUAL_TRANSACTION = "unusual_transaction"
 
 HIGH = "high"
 MEDIUM = "medium"
@@ -39,6 +41,10 @@ OVERDUE_MEDIUM_DAYS = 30
 OVERDUE_HIGH_DAYS = 60
 DUPLICATE_INVOICE_DAYS = 7  # issue dates this close, same counterparty and total
 DUPLICATE_PAYMENT_DAYS = 3  # posting dates this close, same payee and amount
+MIN_HISTORY = 5  # past transactions needed before judging an amount
+UNUSUAL_Z = Decimal("3.5")  # modified z-score cut-off (Iglewicz and Hoaglin)
+UNUSUAL_HIGH_Z = Decimal("7")
+MAD_SCALE = Decimal("0.6745")
 
 
 @dataclass(frozen=True)
@@ -235,6 +241,61 @@ def duplicate_payments(transactions: list[TransactionView]) -> list[Discrepancy]
     ]
 
 
+def _modified_z(amount: Decimal, history: list[Decimal]) -> Decimal | None:
+    """How far `amount` sits from the history's median, in robust standard
+    deviations (median absolute deviation). None when the history is all one
+    amount and `amount` equals it; when it differs from such a history, it
+    counts as unusual only if it is more than double or under half."""
+    median = statistics.median(history)
+    mad = statistics.median(abs(h - median) for h in history)
+    if mad == 0:
+        if amount > median * 2 or amount * 2 < median:
+            return Decimal("Infinity")
+        return None
+    return MAD_SCALE * abs(amount - median) / mad
+
+
+def unusual_transactions(transactions: list[TransactionView]) -> list[Discrepancy]:
+    """Posted transactions whose amount is far from the usual for their payee,
+    or for their category when the payee has too little history. Compared with
+    the same direction and currency only."""
+    live = [t for t in transactions if not (t.removed or t.pending)]
+    by_payee: dict[tuple, list[TransactionView]] = {}
+    by_category: dict[tuple, list[TransactionView]] = {}
+    for t in live:
+        side = (t.amount > 0, t.currency)
+        if payee := _payee(t):
+            by_payee.setdefault((payee, *side), []).append(t)
+        if t.category:
+            by_category.setdefault((t.category, *side), []).append(t)
+
+    found = []
+    for t in live:
+        side = (t.amount > 0, t.currency)
+        basis, peers = "payee", by_payee.get((_payee(t), *side), [])
+        if len(peers) - 1 < MIN_HISTORY:
+            basis, peers = "category", by_category.get((t.category, *side), [])
+        history = [abs(p.amount) for p in peers if p.id != t.id]
+        if len(history) < MIN_HISTORY:
+            continue
+        z = _modified_z(abs(t.amount), history)
+        if z is None or z <= UNUSUAL_Z:
+            continue
+        median = statistics.median(history)
+        found.append(
+            Discrepancy(
+                kind=UNUSUAL_TRANSACTION,
+                severity=HIGH if z > UNUSUAL_HIGH_Z else MEDIUM,
+                invoice_ids=(),
+                transaction_ids=(t.id,),
+                amount=abs(abs(t.amount) - median),
+                currency=t.currency,
+                detail=f"The amount is far from this {basis}'s usual amount",
+            )
+        )
+    return found
+
+
 def sort_key(discrepancy: Discrepancy) -> tuple[int, str, str]:
     """Most severe first, then by kind and records, so the order never depends
     on the input order."""
@@ -257,5 +318,6 @@ def detect(
         *overdue_unpaid(invoices, today),
         *duplicate_invoices(invoices),
         *duplicate_payments(transactions),
+        *unusual_transactions(transactions),
     ]
     return sorted(found, key=sort_key)

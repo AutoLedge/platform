@@ -215,6 +215,70 @@ def test_three_close_payments_give_every_pair():
     assert len(d.duplicate_payments(payments)) == 3
 
 
+# --- unusual transactions ---------------------------------------------------
+
+
+USUAL = ["100.00", "102.00", "98.00", "101.00", "99.00"]  # median 100, MAD 1
+
+
+def history(amounts, start=2001, **changes):
+    return [txn(start + i, amount=D(a), **changes) for i, a in enumerate(amounts)]
+
+
+@pytest.mark.parametrize(
+    ("amount", "expected"),
+    [
+        ("150.00", d.HIGH),  # z = 33.7
+        ("106.00", d.MEDIUM),  # z = 4.0
+        ("103.00", None),  # z = 2.0
+        ("94.00", d.MEDIUM),  # unusually small counts too
+    ],
+)
+def test_unusual_against_the_payee_history(amount, expected):
+    found = d.unusual_transactions([*history(USUAL), txn(1001, amount=D(amount))])
+    flagged = [f for f in found if f.transaction_ids == (uuid.UUID(int=1001),)]
+    assert [f.severity for f in flagged] == ([expected] if expected else [])
+    if expected:
+        assert flagged[0].amount == abs(D(amount) - D("100.00"))
+        assert "payee" in flagged[0].detail
+    assert len(found) == len(flagged)
+
+
+def test_too_little_history_is_not_judged():
+    found = d.unusual_transactions([*history(USUAL[:4]), txn(1001, amount=D("900"))])
+    assert found == []
+
+
+def test_falls_back_to_the_category_history():
+    others = [
+        txn(2001 + i, amount=D(a), merchant_name=f"Vendor {i}", category="RENT")
+        for i, a in enumerate(USUAL)
+    ]
+    odd = txn(1001, amount=D("150.00"), category="RENT")
+    found = d.unusual_transactions([*others, odd])
+    assert [f.transaction_ids for f in found] == [(uuid.UUID(int=1001),)]
+    assert "category" in found[0].detail
+
+
+def test_only_the_same_direction_and_currency_are_compared():
+    refunds = [txn(2001 + i, amount=-D(a)) for i, a in enumerate(USUAL)]
+    usd = [txn(3001 + i, amount=D(a), currency="USD") for i, a in enumerate(USUAL)]
+    assert d.unusual_transactions([*refunds, *usd, txn(1001, amount=D("150"))]) == []
+
+
+def test_identical_history_flags_only_large_changes():
+    flat = ["50.00"] * 5
+    assert d.unusual_transactions([*history(flat), txn(1001, amount=D("90"))]) == []
+    found = d.unusual_transactions([*history(flat), txn(1001, amount=D("120"))])
+    assert [f.severity for f in found] == [d.HIGH]
+
+
+def test_pending_and_removed_transactions_are_ignored():
+    for changes in ({"pending": True}, {"removed": True}):
+        odd = txn(1001, amount=D("150.00"), **changes)
+        assert d.unusual_transactions([*history(USUAL), odd]) == []
+
+
 # --- detect -------------------------------------------------------------------
 
 
