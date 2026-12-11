@@ -122,6 +122,7 @@ def test_empty_business_is_all_zeros(client, url, auth):
         },
         "open_suggestions": 0,
         "needs_attention": 0,
+        "open_discrepancies": 0,
         "amounts": [],
     }
 
@@ -220,4 +221,5 @@ def test_a_constant_number_of_queries(db_session, business, owner):
     statements = count_statements(
         db_session, lambda: build_summary(db_session, business.id)
     )
-    assert statements == 8  # counts and amounts 4, suggestions 3, attention 1
+    # counts and amounts 4, suggestions 3, attention 1, discrepancies 3
+    assert statements == 11

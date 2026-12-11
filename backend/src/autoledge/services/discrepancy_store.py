@@ -93,9 +93,11 @@ def resolve(
     note: str | None,
     user_id: uuid.UUID,
     today: dt.date,
+    amount: Decimal | None = None,
 ) -> DiscrepancyResolution:
     """Record the decision about the open discrepancy `key`. A write-off
-    settles what is left on the invoice; the other actions only record."""
+    settles `amount` of the invoice (by default all that is left); the other
+    actions only record, and take no amount."""
     note = (note or "").strip() or None
     found = next(
         (
@@ -111,23 +113,30 @@ def resolve(
         raise InvalidError("That action doesn't fit this kind of discrepancy")
     if action == ResolutionAction.DISMISS and note is None:
         raise InvalidError("Say why the discrepancy is being dismissed")
+    if amount is not None and action not in WRITES_OFF:
+        raise InvalidError("Only a write-off takes an amount")
+    if amount is not None and amount <= 0:
+        raise InvalidError("The amount must be above 0")
 
     invoice_id = None
-    amount = found.amount
+    recorded = found.amount
     if action in WRITES_OFF:
         invoice_id = found.invoice_ids[0]
         invoice = lock_invoice(db, business_id, invoice_id)
-        amount = invoice.total - invoice.amount_matched - invoice.amount_written_off
-        if amount <= 0:
+        left = invoice.total - invoice.amount_matched - invoice.amount_written_off
+        if left <= 0:
             raise ConflictError("Nothing is left on this invoice to write off")
-        invoice.amount_written_off += amount
+        if amount is not None and amount > left:
+            raise InvalidError("That is more than is left on the invoice")
+        recorded = left if amount is None else amount
+        invoice.amount_written_off += recorded
 
     resolution = DiscrepancyResolution(
         business_id=business_id,
         key=key,
         kind=found.kind,
         action=action,
-        amount=amount,
+        amount=recorded,
         currency=found.currency,
         invoice_id=invoice_id,
         note=note,
@@ -154,13 +163,13 @@ def resolutions(db: Session, business_id: uuid.UUID) -> list[DiscrepancyResoluti
     )
 
 
-def reopen(db: Session, business_id: uuid.UUID, resolution_id: uuid.UUID) -> None:
-    """Undo a decision: a write-off is taken back off the invoice, and the
-    discrepancy shows again if it still holds."""
+def reopen(db: Session, business_id: uuid.UUID, key: str) -> None:
+    """Undo the decision about `key`: a write-off is taken back off the
+    invoice, and the discrepancy shows again if it still holds."""
     resolution = db.scalar(
         select(DiscrepancyResolution)
         .where(
-            DiscrepancyResolution.id == resolution_id,
+            DiscrepancyResolution.key == key,
             DiscrepancyResolution.business_id == business_id,
         )
         .with_for_update()

@@ -429,6 +429,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/businesses/{business_id}/discrepancies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Discrepancies
+         * @description The open discrepancies with the invoices and transactions they name.
+         *     by_severity counts them all, before the filters.
+         */
+        get: operations["list_discrepancies_businesses__business_id__discrepancies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/discrepancies/resolutions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Resolutions
+         * @description Every decision, newest first, with who made it.
+         */
+        get: operations["list_resolutions_businesses__business_id__discrepancies_resolutions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/discrepancies/{key}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Discrepancy
+         * @description Record a decision. 404 when the key isn't an open discrepancy, 422 for
+         *     an action that doesn't fit its kind or a dismiss without a note.
+         */
+        post: operations["resolve_discrepancy_businesses__business_id__discrepancies__key__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{business_id}/discrepancies/{key}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen Discrepancy
+         * @description Undo the decision about `key`; a write-off is taken back.
+         */
+        post: operations["reopen_discrepancy_businesses__business_id__discrepancies__key__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/businesses/{business_id}/counterparties": {
         parameters: {
             query?: never;
@@ -779,6 +861,50 @@ export interface components {
             date: string;
             /** Projected Cash Position */
             projected_cash_position: string;
+        };
+        /** DiscrepancyList */
+        DiscrepancyList: {
+            /** Items */
+            items: components["schemas"]["DiscrepancyResponse"][];
+            /** Total */
+            total: number;
+            /** By Severity */
+            by_severity: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * DiscrepancyResponse
+         * @description One open discrepancy and the numbers behind it. amount is the gap the
+         *     flag is about (always > 0); days is set for overdue_unpaid only.
+         */
+        DiscrepancyResponse: {
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "short_paid" | "overpaid" | "overdue_unpaid" | "duplicate_invoice" | "duplicate_payment" | "unusual_transaction";
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "high" | "medium" | "low";
+            /** Amount */
+            amount: string;
+            /** Currency */
+            currency: string | null;
+            /** Days */
+            days: number | null;
+            /** Detail */
+            detail: string;
+            /** Invoices */
+            invoices: components["schemas"]["SuggestionInvoice"][];
+            /** Transactions */
+            transactions: components["schemas"]["SuggestionTransaction"][];
+            /** Actions */
+            actions: components["schemas"]["ResolutionAction"][];
         };
         /**
          * ExistingMatch
@@ -1376,8 +1502,56 @@ export interface components {
             open_suggestions: number;
             /** Needs Attention */
             needs_attention: number;
+            /** Open Discrepancies */
+            open_discrepancies: number;
             /** Amounts */
             amounts: components["schemas"]["CurrencyAmounts"][];
+        };
+        /**
+         * ResolutionAction
+         * @enum {string}
+         */
+        ResolutionAction: "write_off" | "credit" | "not_duplicate" | "paid_outside" | "expected" | "dismiss";
+        /** ResolutionList */
+        ResolutionList: {
+            /** Items */
+            items: components["schemas"]["ResolutionResponse"][];
+        };
+        /** ResolutionResponse */
+        ResolutionResponse: {
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "short_paid" | "overpaid" | "overdue_unpaid" | "duplicate_invoice" | "duplicate_payment" | "unusual_transaction";
+            action: components["schemas"]["ResolutionAction"];
+            /** Amount */
+            amount: string;
+            /** Currency */
+            currency: string | null;
+            /** Invoice Id */
+            invoice_id: string | null;
+            /** Note */
+            note: string | null;
+            /** Resolved By */
+            resolved_by: string | null;
+            /** Resolved By Name */
+            resolved_by_name: string | null;
+            /**
+             * Resolved At
+             * Format: date-time
+             */
+            resolved_at: string;
+        };
+        /** ResolveRequest */
+        ResolveRequest: {
+            action: components["schemas"]["ResolutionAction"];
+            /** Note */
+            note?: string | null;
+            /** Amount */
+            amount?: number | string | null;
         };
         /** SuggestionInvoice */
         SuggestionInvoice: {
@@ -2465,6 +2639,137 @@ export interface operations {
             header?: never;
             path: {
                 invoice_id: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_discrepancies_businesses__business_id__discrepancies_get: {
+        parameters: {
+            query?: {
+                kind?: ("short_paid" | "overpaid" | "overdue_unpaid" | "duplicate_invoice" | "duplicate_payment" | "unusual_transaction") | null;
+                severity?: ("high" | "medium" | "low") | null;
+            };
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscrepancyList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_resolutions_businesses__business_id__discrepancies_resolutions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolutionList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_discrepancy_businesses__business_id__discrepancies__key__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolutionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_discrepancy_businesses__business_id__discrepancies__key__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
                 business_id: string;
             };
             cookie?: never;

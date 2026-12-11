@@ -51,6 +51,8 @@ class ReconciliationSummary(BaseModel):
     open_suggestions: int
     # The total of GET .../reconciliation/needs-attention.
     needs_attention: int
+    # The total of GET .../discrepancies (the open ones).
+    open_discrepancies: int
     # One entry per currency with an amount above 0, sorted by currency.
     amounts: list[CurrencyAmounts]
 

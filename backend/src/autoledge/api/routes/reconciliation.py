@@ -23,6 +23,7 @@ sync: a confirmed match is listed when the bank later removed or changed its
 transaction. The only fix is to unmatch it.
 """
 
+import datetime as dt
 import uuid
 from collections import defaultdict
 from decimal import Decimal
@@ -71,6 +72,7 @@ from autoledge.schemas.reconciliation import (
     TransactionCounts,
 )
 from autoledge.schemas.transaction import TransactionResponse
+from autoledge.services import discrepancy_store
 from autoledge.services import reconciliation_store as store
 from autoledge.services.reconciliation import Score, suggestion_sort_key
 from autoledge.services.reconciliation_queries import (
@@ -196,13 +198,19 @@ def _amounts(db: Session, business_id: uuid.UUID) -> list[CurrencyAmounts]:
 
 
 def build_summary(db: Session, business_id: uuid.UUID) -> ReconciliationSummary:
-    """Eight queries, whatever the amount of data: four for the counts and
-    amounts, three for the suggestion list, one for needs attention."""
+    """Eleven queries, whatever the amount of data: four for the counts and
+    amounts, three for the suggestion list, one for needs attention, three for
+    the open discrepancies."""
     return ReconciliationSummary(
         invoices=_invoice_counts(db, business_id),
         transactions=_transaction_counts(db, business_id),
         open_suggestions=len(store.suggestions(db, business_id).items),
         needs_attention=len(store.needs_attention_ids(db, business_id)),
+        open_discrepancies=len(
+            discrepancy_store.open_discrepancies(
+                db, business_id, dt.datetime.now(dt.UTC).date()
+            ).items
+        ),
         amounts=_amounts(db, business_id),
     )
 

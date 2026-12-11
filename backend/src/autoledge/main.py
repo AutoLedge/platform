@@ -5,6 +5,7 @@ from autoledge.api.routes import (
     accounts,
     businesses,
     counterparties,
+    discrepancies,
     forecast,
     health,
     invoices,
@@ -39,5 +40,6 @@ app.include_router(accounts.router)
 app.include_router(transactions.router)
 app.include_router(forecast.router)
 app.include_router(invoices.router)
+app.include_router(discrepancies.router)
 app.include_router(counterparties.router)
 app.include_router(reconciliation.router)
